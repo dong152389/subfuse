@@ -3,6 +3,8 @@ import { getEmailWhitelistSuffixes, isSmtpConfigured } from "@local/lib/email-se
 import { isGitHubOAuthEnabled } from "@local/lib/github-oauth";
 import { getActiveTurnstileConfig } from "@local/lib/turnstile";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   const [emailEnabled, githubEnabled, emailWhitelistSuffixes, turnstileConfig] = await Promise.all([
     isSmtpConfigured(),

@@ -21,6 +21,8 @@ import {
 const SECRET_MASK = "••••••••";
 const MAX_KEY_LENGTH = 256;
 
+export const dynamic = "force-dynamic";
+
 function isValidTurnstileKeyFormat(key: string): boolean {
   return key.length <= MAX_KEY_LENGTH && !/\s/.test(key);
 }

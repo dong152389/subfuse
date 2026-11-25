@@ -215,7 +215,7 @@ export function TurnstileSettingsCard() {
                 <div>
                   <h4 className="text-xs font-semibold text-fg">设置引导</h4>
                   <p className="text-xs text-fg-50 mt-0.5">
-                    在 Cloudflare Turnstile 中添加站点域名并创建 Widget 后，将 Site Key 与 Secret Key 填入下方。
+                    在 Cloudflare Turnstile 中添加站点域名并创建 Widget（推荐使用 Managed 托管模式或 Non-interactive 模式；若选 Invisible 模式则后台自动验证不显示框）后，将密钥填入下方。
                   </p>
                 </div>
                 <a

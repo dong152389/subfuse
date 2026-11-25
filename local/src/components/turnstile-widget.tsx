@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { RefreshCw } from "lucide-react";
+import { cn } from "@subfuse/ui/lib/utils";
 import { Button } from "@subfuse/ui/components/ui/button";
 
 export type TurnstileWidgetHandle = {
@@ -17,10 +18,10 @@ type TurnstileApi = {
       size?: "normal" | "compact" | "flexible";
       callback?: (token: string) => void;
       "expired-callback"?: () => void;
-      "error-callback"?: (errorCode?: string) => void;
+      "error-callback"?: (errorCode?: string | number) => void;
       "timeout-callback"?: () => void;
     }
-  ) => string;
+  ) => string | undefined;
   reset: (widgetId?: string) => void;
   remove: (widgetId: string) => void;
 };
@@ -34,21 +35,25 @@ declare global {
 const TURNSTILE_SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 let scriptLoadPromise: Promise<TurnstileApi> | null = null;
 
-function waitForTurnstileApi(timeoutMs = 5000): Promise<TurnstileApi> {
-  if (typeof window !== "undefined" && window.turnstile) {
-    return Promise.resolve(window.turnstile);
+function isTurnstileApiReady(): boolean {
+  return typeof window !== "undefined" && typeof window.turnstile?.render === "function";
+}
+
+function waitForTurnstileApi(timeoutMs = 8000): Promise<TurnstileApi> {
+  if (isTurnstileApiReady()) {
+    return Promise.resolve(window.turnstile!);
   }
   return new Promise((resolve, reject) => {
     const startedAt = Date.now();
     const interval = window.setInterval(() => {
-      if (window.turnstile) {
+      if (isTurnstileApiReady()) {
         window.clearInterval(interval);
-        resolve(window.turnstile);
+        resolve(window.turnstile!);
         return;
       }
       if (Date.now() - startedAt >= timeoutMs) {
         window.clearInterval(interval);
-        reject(new Error("Cloudflare Turnstile 脚本初始化超时"));
+        reject(new Error("Cloudflare Turnstile 脚本初始化超时，请检查网络连接"));
       }
     }, 50);
   });
@@ -58,15 +63,17 @@ function loadTurnstileScript(): Promise<TurnstileApi> {
   if (typeof window === "undefined") {
     return Promise.reject(new Error("Turnstile 仅可在浏览器环境加载"));
   }
-  if (window.turnstile) {
-    return Promise.resolve(window.turnstile);
+  if (isTurnstileApiReady()) {
+    return Promise.resolve(window.turnstile!);
   }
   if (scriptLoadPromise) {
     return scriptLoadPromise;
   }
 
   scriptLoadPromise = new Promise<TurnstileApi>((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[data-subfuse-turnstile="true"]');
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[data-subfuse-turnstile="true"], script[src*="challenges.cloudflare.com/turnstile"]'
+    );
     if (existing) {
       waitForTurnstileApi()
         .then(resolve)
@@ -95,7 +102,7 @@ function loadTurnstileScript(): Promise<TurnstileApi> {
     script.onerror = () => {
       script.remove();
       scriptLoadPromise = null;
-      reject(new Error("无法加载 Cloudflare Turnstile 验证脚本，请检查网络或屏蔽规则"));
+      reject(new Error("无法加载 Cloudflare Turnstile 验证脚本，请检查网络或浏览器拦截规则"));
     };
 
     document.head.appendChild(script);
@@ -107,6 +114,20 @@ function loadTurnstileScript(): Promise<TurnstileApi> {
 function readDocumentTheme(): "light" | "dark" {
   if (typeof document === "undefined") return "dark";
   return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+}
+
+function formatTurnstileWidgetError(errorCode?: string | number): string {
+  const code = errorCode !== undefined && errorCode !== null ? String(errorCode).trim() : "";
+  if (code === "110200") {
+    return "Turnstile 域名校验未通过（110200）：请在 Cloudflare Turnstile 控制台将当前域名加入允许列表";
+  }
+  if (code === "110100" || code === "110110") {
+    return `Turnstile Site Key 无效（${code}）：请检查管理员配置中的站点密钥`;
+  }
+  if (code) {
+    return `Turnstile 人机验证异常（错误码 ${code}），请点击重试或检查配置`;
+  }
+  return "Turnstile 人机验证异常，请点击重试";
 }
 
 export const TurnstileWidget = React.forwardRef<
@@ -163,8 +184,17 @@ export const TurnstileWidget = React.forwardRef<
     if (!trimmedKey) return;
 
     let cancelled = false;
+    let settled = false;
+    let stallTimer: number | null = null;
     setLoading(true);
     setLoadError(null);
+
+    const clearStallTimer = () => {
+      if (stallTimer !== null && typeof window !== "undefined") {
+        window.clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
 
     void loadTurnstileScript()
       .then((api) => {
@@ -175,23 +205,49 @@ export const TurnstileWidget = React.forwardRef<
           theme,
           size: "flexible",
           callback: (token) => {
+            settled = true;
+            clearStallTimer();
+            if (!cancelled) {
+              setLoadError(null);
+            }
             callbacksRef.current.onVerify(token);
           },
           "expired-callback": () => {
             callbacksRef.current.onVerify("");
             callbacksRef.current.onExpire?.();
           },
-          "error-callback": () => {
+          "error-callback": (errorCode) => {
+            settled = true;
+            clearStallTimer();
             callbacksRef.current.onVerify("");
             callbacksRef.current.onError?.();
+            if (!cancelled) {
+              setLoading(false);
+              setLoadError(formatTurnstileWidgetError(errorCode));
+            }
           },
           "timeout-callback": () => {
             callbacksRef.current.onVerify("");
             callbacksRef.current.onExpire?.();
           },
         });
+        if (!id) {
+          setLoading(false);
+          setLoadError("Turnstile 验证组件初始化失败，请检查 Site Key 或刷新重试");
+          return;
+        }
         widgetIdRef.current = id;
         setLoading(false);
+
+        if (typeof window !== "undefined") {
+          stallTimer = window.setTimeout(() => {
+            if (cancelled || settled || !containerRef.current) return;
+            const rect = containerRef.current.getBoundingClientRect();
+            if (rect.height === 0) {
+              setLoadError("Turnstile 验证框未能加载，请检查网络或浏览器拦截插件后重试");
+            }
+          }, 10000);
+        }
       })
       .catch((err) => {
         if (!cancelled) {
@@ -202,6 +258,7 @@ export const TurnstileWidget = React.forwardRef<
 
     return () => {
       cancelled = true;
+      clearStallTimer();
       const widgetId = widgetIdRef.current;
       widgetIdRef.current = null;
       if (widgetId && typeof window !== "undefined" && window.turnstile) {
@@ -234,13 +291,13 @@ export const TurnstileWidget = React.forwardRef<
           </Button>
         </div>
       ) : (
-        <div className="relative min-h-[65px] w-full">
+        <div className={cn("relative w-full", loading && "min-h-[65px]")}>
           {loading ? (
-            <div className="flex h-[65px] w-full items-center justify-center rounded-xl border border-ink/10 bg-ink/5 text-xs text-fg-45">
+            <div className="pointer-events-none absolute inset-0 z-10 flex h-[65px] w-full items-center justify-center rounded-xl border border-ink/10 bg-ink/5 text-xs text-fg-45">
               正在加载人机验证...
             </div>
           ) : null}
-          <div ref={containerRef} className={loading ? "sr-only" : "w-full"} />
+          <div ref={containerRef} className="w-full" />
         </div>
       )}
     </div>
