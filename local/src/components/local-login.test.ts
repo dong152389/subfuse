@@ -85,6 +85,13 @@ vi.mock("lucide-react", () => ({
 vi.mock("@subfuse/ui/store/config-store/auth-handoff", () => ({
   hasAuthConfigHandoff: vi.fn(() => false),
 }));
+vi.mock("./turnstile-widget", () => ({
+  TurnstileWidget: (props: { siteKey: string; onVerify: (token: string) => void }) =>
+    React.createElement("div", {
+      "data-testid": "turnstile-widget",
+      "data-sitekey": props.siteKey,
+    }),
+}));
 
 import { LocalLogin } from "./local-login";
 import { hasAuthConfigHandoff } from "@subfuse/ui/store/config-store/auth-handoff";
@@ -400,5 +407,32 @@ describe("local login component", () => {
     });
     expect(emailTabView.html).toContain("系统尚未配置 SMTP 邮件服务");
     expect(emailTabView.html).toContain("验证码注册并登录");
+  });
+
+  it("renders Turnstile widget and requires verification token when Turnstile is enabled", async () => {
+    installWindow();
+    (globalThis as any).fetch = vi.fn();
+
+    const turnstileLoginView = renderLogin({
+      0: { setupRequired: false, authenticated: false },
+      1: "alice",
+      2: "secret123",
+      7: false,
+      8: "password",
+      9: {
+        emailEnabled: false,
+        githubEnabled: false,
+        turnstileEnabled: true,
+        turnstileSiteKey: "0x4AAAAAAA_test",
+        loaded: true,
+      },
+    });
+
+    expect(turnstileLoginView.html).toContain('data-testid="turnstile-widget"');
+    expect(turnstileLoginView.html).toContain('data-sitekey="0x4AAAAAAA_test"');
+
+    await mocks.forms[0].onSubmit({ preventDefault: vi.fn() });
+    expect(turnstileLoginView.setters[5]).toHaveBeenCalledWith("请先完成人机验证");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 });

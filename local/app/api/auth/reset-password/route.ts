@@ -21,6 +21,7 @@ import {
 } from "@local/lib/admin-credentials";
 import { prisma } from "@local/lib/prisma";
 import { verifyVerificationCode } from "@local/lib/verification-code";
+import { enforceTurnstileVerification } from "@local/lib/turnstile";
 
 export async function POST(request: Request) {
   const clientKey = getTrustedClientRateLimitKey(request);
@@ -59,6 +60,9 @@ export async function POST(request: Request) {
   if (password !== passwordConfirm) {
     return apiError(USER_CREDENTIAL_MESSAGES.passwordMismatch, "BAD_REQUEST", 400);
   }
+
+  const turnstileError = await enforceTurnstileVerification(request, body);
+  if (turnstileError) return turnstileError;
 
   const rateKey = hashLocalRateLimitKey(`reset-pwd-${email}`);
   const attemptLimit = consumeLocalRateLimit("reset-password-attempt", rateKey, {

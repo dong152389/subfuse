@@ -17,6 +17,7 @@ import { verifyGitHubBindTicket } from "@local/lib/github-oauth";
 import { verifyVerificationCode } from "@local/lib/verification-code";
 import { isEmailWhitelisted } from "@local/lib/email-service";
 import { SESSION_COOKIE, sessionCookieOptions, signSession } from "@local/lib/session";
+import { enforceTurnstileVerification } from "@local/lib/turnstile";
 
 export async function POST(request: Request) {
   const clientKey = getTrustedClientRateLimitKey(request);
@@ -56,6 +57,9 @@ export async function POST(request: Request) {
   if (!code || code.length !== 6) {
     return apiError(USER_CREDENTIAL_MESSAGES.codeRequired, "BAD_REQUEST", 400);
   }
+
+  const turnstileError = await enforceTurnstileVerification(request, body);
+  if (turnstileError) return turnstileError;
 
   // Verify verification code
   const verifyResult = await verifyVerificationCode(email, "github_bind", code);

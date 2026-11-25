@@ -25,10 +25,15 @@ const mocks = vi.hoisted(() => ({
   revokeCurrentSession: vi.fn(async () => true),
   SessionRevocationStoreUnavailableError: class SessionRevocationStoreUnavailableError extends Error {},
   signSession: vi.fn(async () => "signed-session"),
+  enforceTurnstileVerification: vi.fn(async () => null as Response | null),
 }));
 
 vi.mock("bcryptjs", () => ({
   default: { compare: mocks.bcryptCompare },
+}));
+
+vi.mock("@local/lib/turnstile", () => ({
+  enforceTurnstileVerification: mocks.enforceTurnstileVerification,
 }));
 
 vi.mock("@local/lib/auth", async (importOriginal) => {
@@ -63,6 +68,7 @@ describe("local auth and health routes", () => {
     vi.clearAllMocks();
     clearLocalRateLimitsForTests();
     mocks.prisma.localAdmin.findFirst.mockResolvedValue(null);
+    mocks.enforceTurnstileVerification.mockResolvedValue(null);
   });
 
   it("logs in a valid local admin and sets the session cookie", async () => {
@@ -434,5 +440,25 @@ describe("local auth and health routes", () => {
       status: 503,
       body: { ok: false, database: "unavailable" },
     });
+  });
+
+  it("blocks login before credential lookup when Turnstile verification fails", async () => {
+    const { POST } = await import("./login/route");
+    mocks.enforceTurnstileVerification.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "请先完成人机验证", code: "BAD_REQUEST" }), { status: 400 })
+    );
+
+    const response = await POST(
+      new Request("https://local.test/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: "admin", password: "secret" }),
+      })
+    );
+
+    expect(await readJson(response)).toEqual({
+      status: 400,
+      body: { error: "请先完成人机验证", code: "BAD_REQUEST" },
+    });
+    expect(mocks.prisma.localAdmin.findUnique).not.toHaveBeenCalled();
   });
 });

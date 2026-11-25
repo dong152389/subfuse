@@ -7,6 +7,7 @@ import { FormField } from "@subfuse/ui/components/ui/form-field";
 import { Input } from "@subfuse/ui/components/ui/input";
 import { PasswordField } from "@subfuse/ui/components/ui/password-field";
 import { isValidEmail, USER_PASSWORD_MIN_LENGTH } from "@local/lib/admin-credentials";
+import { TurnstileWidget, type TurnstileWidgetHandle } from "./turnstile-widget";
 
 type EmailAuthMode = "code_login" | "reset_password";
 
@@ -20,6 +21,8 @@ export function LocalEmailLogin({
   emailEnabled = true,
   emailWhitelistSuffixes = [],
   providersLoaded = true,
+  turnstileEnabled = false,
+  turnstileSiteKey = "",
   isRegister = false,
   onSuccess,
   onSwitchToPassword,
@@ -28,6 +31,8 @@ export function LocalEmailLogin({
   emailEnabled?: boolean;
   emailWhitelistSuffixes?: string[];
   providersLoaded?: boolean;
+  turnstileEnabled?: boolean;
+  turnstileSiteKey?: string;
   isRegister?: boolean;
   onSuccess: () => void;
   onSwitchToPassword: () => void;
@@ -43,6 +48,14 @@ export function LocalEmailLogin({
   const [error, setError] = React.useState("");
   const [successNotice, setSuccessNotice] = React.useState("");
   const smtpUnavailable = providersLoaded && !emailEnabled;
+  const turnstileRequired = Boolean(turnstileEnabled && turnstileSiteKey);
+  const turnstileTokenRef = React.useRef("");
+  const turnstileWidgetRef = React.useRef<TurnstileWidgetHandle | null>(null);
+
+  const resetTurnstile = () => {
+    turnstileTokenRef.current = "";
+    turnstileWidgetRef.current?.reset();
+  };
 
   // Countdown timer
   React.useEffect(() => {
@@ -69,6 +82,10 @@ export function LocalEmailLogin({
       setError("请输入有效的邮箱地址");
       return;
     }
+    if (turnstileRequired && !turnstileTokenRef.current) {
+      setError("请先完成人机验证");
+      return;
+    }
 
     setSendingCode(true);
     try {
@@ -76,7 +93,11 @@ export function LocalEmailLogin({
       const response = await fetch("/api/auth/email/send-code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: trimmedEmail, purpose }),
+        body: JSON.stringify({
+          email: trimmedEmail,
+          purpose,
+          ...(turnstileRequired ? { turnstileToken: turnstileTokenRef.current } : {}),
+        }),
       });
       const data = await readJson<{ error?: string; message?: string }>(response);
       if (!response.ok) {
@@ -88,6 +109,9 @@ export function LocalEmailLogin({
       setError(err instanceof Error ? err.message : "验证码发送失败，请稍后重试");
     } finally {
       setSendingCode(false);
+      if (turnstileRequired) {
+        resetTurnstile();
+      }
     }
   };
 
@@ -119,13 +143,22 @@ export function LocalEmailLogin({
       }
     }
 
+    if (turnstileRequired && !turnstileTokenRef.current) {
+      setError("请先完成人机验证");
+      return;
+    }
+
     setSubmitting(true);
     try {
       if (mode === "code_login") {
         const response = await fetch("/api/auth/email/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: trimmedEmail, code: trimmedCode }),
+          body: JSON.stringify({
+            email: trimmedEmail,
+            code: trimmedCode,
+            ...(turnstileRequired ? { turnstileToken: turnstileTokenRef.current } : {}),
+          }),
         });
         const data = await readJson<{ error?: string }>(response);
         if (!response.ok) {
@@ -141,6 +174,7 @@ export function LocalEmailLogin({
             code: trimmedCode,
             password,
             passwordConfirm,
+            ...(turnstileRequired ? { turnstileToken: turnstileTokenRef.current } : {}),
           }),
         });
         const data = await readJson<{ error?: string; message?: string }>(response);
@@ -153,6 +187,9 @@ export function LocalEmailLogin({
         }, 1200);
       }
     } catch (err) {
+      if (turnstileRequired) {
+        resetTurnstile();
+      }
       setError(err instanceof Error ? err.message : "请求处理失败，请重试");
     } finally {
       setSubmitting(false);
@@ -258,6 +295,23 @@ export function LocalEmailLogin({
             className="h-12"
           />
         </>
+      ) : null}
+
+      {turnstileRequired ? (
+        <TurnstileWidget
+          ref={turnstileWidgetRef}
+          siteKey={turnstileSiteKey}
+          onVerify={(token) => {
+            turnstileTokenRef.current = token;
+            setError((prev) => (prev === "请先完成人机验证" ? "" : prev));
+          }}
+          onExpire={() => {
+            turnstileTokenRef.current = "";
+          }}
+          onError={() => {
+            turnstileTokenRef.current = "";
+          }}
+        />
       ) : null}
 
       {error ? (

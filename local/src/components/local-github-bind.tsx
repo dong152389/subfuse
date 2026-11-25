@@ -7,6 +7,7 @@ import { Button } from "@subfuse/ui/components/ui/button";
 import { FormField } from "@subfuse/ui/components/ui/form-field";
 import { Input } from "@subfuse/ui/components/ui/input";
 import { isValidEmail } from "@local/lib/admin-credentials";
+import { TurnstileWidget, type TurnstileWidgetHandle } from "./turnstile-widget";
 
 async function readJson<T>(response: Response): Promise<T> {
   const text = await response.text();
@@ -16,11 +17,15 @@ async function readJson<T>(response: Response): Promise<T> {
 export function LocalGitHubBind({
   ticket,
   emailWhitelistSuffixes = [],
+  turnstileEnabled = false,
+  turnstileSiteKey = "",
   onSuccess,
   onCancel,
 }: {
   ticket: string;
   emailWhitelistSuffixes?: string[];
+  turnstileEnabled?: boolean;
+  turnstileSiteKey?: string;
   onSuccess: () => void;
   onCancel: () => void;
 }) {
@@ -32,6 +37,14 @@ export function LocalGitHubBind({
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState("");
   const [successNotice, setSuccessNotice] = React.useState("");
+  const turnstileRequired = Boolean(turnstileEnabled && turnstileSiteKey);
+  const turnstileTokenRef = React.useRef("");
+  const turnstileWidgetRef = React.useRef<TurnstileWidgetHandle | null>(null);
+
+  const resetTurnstile = () => {
+    turnstileTokenRef.current = "";
+    turnstileWidgetRef.current?.reset();
+  };
 
   // Countdown timer
   React.useEffect(() => {
@@ -54,13 +67,21 @@ export function LocalGitHubBind({
       setError("请输入有效的邮箱地址");
       return;
     }
+    if (turnstileRequired && !turnstileTokenRef.current) {
+      setError("请先完成人机验证");
+      return;
+    }
 
     setSendingCode(true);
     try {
       const response = await fetch("/api/auth/email/send-code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: trimmedEmail, purpose: "github_bind" }),
+        body: JSON.stringify({
+          email: trimmedEmail,
+          purpose: "github_bind",
+          ...(turnstileRequired ? { turnstileToken: turnstileTokenRef.current } : {}),
+        }),
       });
       const data = await readJson<{ error?: string; message?: string }>(response);
       if (!response.ok) {
@@ -72,6 +93,9 @@ export function LocalGitHubBind({
       setError(err instanceof Error ? err.message : "验证码发送失败，请稍后重试");
     } finally {
       setSendingCode(false);
+      if (turnstileRequired) {
+        resetTurnstile();
+      }
     }
   };
 
@@ -89,6 +113,10 @@ export function LocalGitHubBind({
       setError("请输入 6 位数字验证码");
       return;
     }
+    if (turnstileRequired && !turnstileTokenRef.current) {
+      setError("请先完成人机验证");
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -100,6 +128,7 @@ export function LocalGitHubBind({
           email: trimmedEmail,
           code: trimmedCode,
           username: username.trim() || undefined,
+          ...(turnstileRequired ? { turnstileToken: turnstileTokenRef.current } : {}),
         }),
       });
       const data = await readJson<{ error?: string }>(response);
@@ -108,6 +137,9 @@ export function LocalGitHubBind({
       }
       onSuccess();
     } catch (err) {
+      if (turnstileRequired) {
+        resetTurnstile();
+      }
       setError(err instanceof Error ? err.message : "绑定处理失败，请重试");
     } finally {
       setSubmitting(false);
@@ -202,6 +234,23 @@ export function LocalGitHubBind({
             <User className="w-4 h-4 text-fg-40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
         </FormField>
+
+        {turnstileRequired ? (
+          <TurnstileWidget
+            ref={turnstileWidgetRef}
+            siteKey={turnstileSiteKey}
+            onVerify={(token) => {
+              turnstileTokenRef.current = token;
+              setError((prev) => (prev === "请先完成人机验证" ? "" : prev));
+            }}
+            onExpire={() => {
+              turnstileTokenRef.current = "";
+            }}
+            onError={() => {
+              turnstileTokenRef.current = "";
+            }}
+          />
+        ) : null}
 
         {error ? (
           <p className="text-red-400 text-sm" aria-live="polite">

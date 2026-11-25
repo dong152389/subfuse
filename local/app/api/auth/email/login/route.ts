@@ -18,6 +18,7 @@ import { isEmailWhitelisted } from "@local/lib/email-service";
 import { prisma } from "@local/lib/prisma";
 import { verifyVerificationCode } from "@local/lib/verification-code";
 import { SESSION_COOKIE, sessionCookieOptions, signSession } from "@local/lib/session";
+import { enforceTurnstileVerification } from "@local/lib/turnstile";
 
 function generateUsernameFromEmail(email: string): string {
   const prefix = email.split("@")[0].replace(/[^a-zA-Z0-9_\-]/g, "").slice(0, 16);
@@ -53,6 +54,9 @@ export async function POST(request: Request) {
   if (!code || code.length !== 6) {
     return apiError(USER_CREDENTIAL_MESSAGES.codeRequired, "BAD_REQUEST", 400);
   }
+
+  const turnstileError = await enforceTurnstileVerification(request, body);
+  if (turnstileError) return turnstileError;
 
   const emailRateKey = hashLocalRateLimitKey(`verify-${email}`);
   const attemptLimit = consumeLocalRateLimit("email-verify-attempt", emailRateKey, {

@@ -15,10 +15,15 @@ const mocks = vi.hoisted(() => ({
   },
   sessionCookieOptions: vi.fn(() => ({ httpOnly: true, path: "/" })),
   signSession: vi.fn(async () => "signed-session-token"),
+  enforceTurnstileVerification: vi.fn(async () => null as Response | null),
 }));
 
 vi.mock("@local/lib/prisma", () => ({
   prisma: mocks.prisma,
+}));
+
+vi.mock("@local/lib/turnstile", () => ({
+  enforceTurnstileVerification: mocks.enforceTurnstileVerification,
 }));
 
 vi.mock("@local/lib/github-oauth", () => ({
@@ -47,6 +52,7 @@ describe("POST /api/auth/github/bind", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearLocalRateLimitsForTests();
+    mocks.enforceTurnstileVerification.mockResolvedValue(null);
   });
 
   const validTicketPayload = {
@@ -376,5 +382,30 @@ describe("POST /api/auth/github/bind", () => {
         code: "UNAUTHORIZED",
       },
     });
+  });
+
+  it("rejects GitHub bind when Turnstile verification fails", async () => {
+    const { POST } = await import("./route");
+    mocks.verifyGitHubBindTicket.mockResolvedValueOnce(validTicketPayload);
+    mocks.enforceTurnstileVerification.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "请先完成人机验证", code: "BAD_REQUEST" }), { status: 400 })
+    );
+
+    const response = await POST(
+      new Request("https://local.test/api/auth/github/bind", {
+        method: "POST",
+        body: JSON.stringify({
+          ticket: "valid.ticket",
+          email: "alice@example.com",
+          code: "123456",
+        }),
+      })
+    );
+
+    expect(await readJson(response)).toEqual({
+      status: 400,
+      body: { error: "请先完成人机验证", code: "BAD_REQUEST" },
+    });
+    expect(mocks.verifyVerificationCode).not.toHaveBeenCalled();
   });
 });

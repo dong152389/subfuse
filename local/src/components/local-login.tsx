@@ -18,6 +18,7 @@ import { PasswordField } from "@subfuse/ui/components/ui/password-field";
 import { hasAuthConfigHandoff } from "@subfuse/ui/store/config-store/auth-handoff";
 import { LocalEmailLogin } from "./local-email-login";
 import { LocalGitHubBind } from "./local-github-bind";
+import { TurnstileWidget, type TurnstileWidgetHandle } from "./turnstile-widget";
 
 type AuthState = {
   setupRequired: boolean;
@@ -28,6 +29,8 @@ type ProvidersState = {
   emailEnabled: boolean;
   githubEnabled: boolean;
   emailWhitelistSuffixes?: string[];
+  turnstileEnabled?: boolean;
+  turnstileSiteKey?: string;
   loaded?: boolean;
 };
 
@@ -78,6 +81,14 @@ export function LocalLogin() {
   const [regCountdown, setRegCountdown] = React.useState(0);
   const [regSendingCode, setRegSendingCode] = React.useState(false);
 
+  const turnstileTokenRef = React.useRef("");
+  const turnstileWidgetRef = React.useRef<TurnstileWidgetHandle | null>(null);
+
+  const resetTurnstile = () => {
+    turnstileTokenRef.current = "";
+    turnstileWidgetRef.current?.reset();
+  };
+
   React.useEffect(() => {
     let cancelled = false;
     const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
@@ -109,6 +120,8 @@ export function LocalLogin() {
             emailEnabled: Boolean(data.emailEnabled),
             githubEnabled: Boolean(data.githubEnabled),
             emailWhitelistSuffixes: Array.isArray(data.emailWhitelistSuffixes) ? data.emailWhitelistSuffixes : [],
+            turnstileEnabled: Boolean(data.turnstileEnabled),
+            turnstileSiteKey: typeof data.turnstileSiteKey === "string" ? data.turnstileSiteKey : "",
             loaded: true,
           });
         }
@@ -119,6 +132,8 @@ export function LocalLogin() {
             emailEnabled: false,
             githubEnabled: false,
             emailWhitelistSuffixes: [],
+            turnstileEnabled: false,
+            turnstileSiteKey: "",
             loaded: true,
           });
         }
@@ -137,6 +152,9 @@ export function LocalLogin() {
     }, 1000);
     return () => clearInterval(timer);
   }, [regCountdown]);
+
+  const setupRequired = auth?.setupRequired === true;
+  const turnstileRequired = Boolean(!setupRequired && providers.turnstileEnabled && providers.turnstileSiteKey);
 
   const handleSendRegCode = async () => {
     setError("");
@@ -157,12 +175,20 @@ export function LocalLogin() {
         return;
       }
     }
+    if (turnstileRequired && !turnstileTokenRef.current) {
+      setError("请先完成人机验证");
+      return;
+    }
     setRegSendingCode(true);
     try {
       const response = await fetch("/api/auth/email/send-code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: trimmed, purpose: "register" }),
+        body: JSON.stringify({
+          email: trimmed,
+          purpose: "register",
+          ...(turnstileRequired ? { turnstileToken: turnstileTokenRef.current } : {}),
+        }),
       });
       const data = await readJson<{ error?: string }>(response);
       if (!response.ok) throw new Error(data.error || "验证码发送失败");
@@ -171,10 +197,11 @@ export function LocalLogin() {
       setError(err instanceof Error ? err.message : "验证码发送失败，请稍后重试");
     } finally {
       setRegSendingCode(false);
+      if (turnstileRequired) {
+        resetTurnstile();
+      }
     }
   };
-
-  const setupRequired = auth?.setupRequired === true;
 
   const handleGitHubClick = async () => {
     setError("");
@@ -235,6 +262,11 @@ export function LocalLogin() {
       }
     }
 
+    if (turnstileRequired && !turnstileTokenRef.current) {
+      setError("请先完成人机验证");
+      return;
+    }
+
     setLoading(true);
     try {
       const endpoint = setupRequired
@@ -246,6 +278,9 @@ export function LocalLogin() {
       if (isRegister && (providers.emailEnabled || (providers.emailWhitelistSuffixes && providers.emailWhitelistSuffixes.length > 0)) && regEmail) {
         payload.email = regEmail.trim();
         payload.code = regEmailCode.trim();
+      }
+      if (turnstileRequired) {
+        payload.turnstileToken = turnstileTokenRef.current;
       }
 
       const response = await fetch(endpoint, {
@@ -263,6 +298,9 @@ export function LocalLogin() {
       }
       window.location.href = getPostLoginHref();
     } catch (submitError) {
+      if (turnstileRequired) {
+        resetTurnstile();
+      }
       setError(submitError instanceof Error ? submitError.message : (isRegister ? "注册失败，请重试" : "登录失败，请重试"));
     } finally {
       setLoading(false);
@@ -327,6 +365,8 @@ export function LocalLogin() {
             <LocalGitHubBind
               ticket={githubBindTicket}
               emailWhitelistSuffixes={providers.emailWhitelistSuffixes}
+              turnstileEnabled={Boolean(providers.turnstileEnabled)}
+              turnstileSiteKey={providers.turnstileSiteKey || ""}
               onSuccess={() => {
                 window.location.href = getPostLoginHref();
               }}
@@ -345,6 +385,8 @@ export function LocalLogin() {
                     emailEnabled={providers.emailEnabled}
                     emailWhitelistSuffixes={providers.emailWhitelistSuffixes}
                     providersLoaded={Boolean(providers.loaded)}
+                    turnstileEnabled={Boolean(providers.turnstileEnabled)}
+                    turnstileSiteKey={providers.turnstileSiteKey || ""}
                     isRegister={isRegister}
                     onSuccess={() => {
                       window.location.href = getPostLoginHref();
@@ -503,6 +545,23 @@ export function LocalLogin() {
                       </div>
                     </div>
                   )}
+
+                  {turnstileRequired ? (
+                    <TurnstileWidget
+                      ref={turnstileWidgetRef}
+                      siteKey={providers.turnstileSiteKey!}
+                      onVerify={(token) => {
+                        turnstileTokenRef.current = token;
+                        setError((prev) => (prev === "请先完成人机验证" ? "" : prev));
+                      }}
+                      onExpire={() => {
+                        turnstileTokenRef.current = "";
+                      }}
+                      onError={() => {
+                        turnstileTokenRef.current = "";
+                      }}
+                    />
+                  ) : null}
 
                   {error ? (
                     <p className="text-red-400 text-sm" aria-live="polite">

@@ -18,10 +18,20 @@ const mocks = vi.hoisted(() => ({
   verifyVerificationCode: vi.fn(),
   sessionCookieOptions: vi.fn(() => ({ httpOnly: true, path: "/" })),
   signSession: vi.fn(async () => "test-session-token"),
+  getCurrentAdmin: vi.fn(async () => null as { id: string; username: string } | null),
+  enforceTurnstileVerification: vi.fn(async () => null as Response | null),
 }));
 
 vi.mock("@local/lib/prisma", () => ({
   prisma: mocks.prisma,
+}));
+
+vi.mock("@local/lib/auth", () => ({
+  getCurrentAdmin: mocks.getCurrentAdmin,
+}));
+
+vi.mock("@local/lib/turnstile", () => ({
+  enforceTurnstileVerification: mocks.enforceTurnstileVerification,
 }));
 
 vi.mock("@local/lib/email-service", () => ({
@@ -50,6 +60,8 @@ describe("Email Auth Routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearLocalRateLimitsForTests();
+    mocks.getCurrentAdmin.mockResolvedValue(null);
+    mocks.enforceTurnstileVerification.mockResolvedValue(null);
   });
 
   describe("POST /api/auth/email/send-code", () => {
@@ -158,6 +170,52 @@ describe("Email Auth Routes", () => {
       });
       expect(mocks.sendVerificationCodeEmail).toHaveBeenCalledWith("olduser@gmail.com", "654321", "login");
     });
+
+    it("enforces Turnstile for public send-code and bypasses Turnstile for authenticated bind purpose", async () => {
+      const { POST } = await import("./send-code/route");
+      mocks.isSmtpConfigured.mockResolvedValueOnce(true);
+      mocks.enforceTurnstileVerification.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "请先完成人机验证", code: "BAD_REQUEST" }), { status: 400 })
+      );
+
+      const blockedRes = await POST(
+        new Request("https://test.local/api/auth/email/send-code", {
+          method: "POST",
+          body: JSON.stringify({ email: "user@example.com", purpose: "login" }),
+        })
+      );
+      expect(await readJson(blockedRes)).toEqual({
+        status: 400,
+        body: { error: "请先完成人机验证", code: "BAD_REQUEST" },
+      });
+      expect(mocks.sendVerificationCodeEmail).not.toHaveBeenCalled();
+
+      // Unauthenticated purpose="bind" should be rejected with 401
+      mocks.isSmtpConfigured.mockResolvedValueOnce(true);
+      mocks.getCurrentAdmin.mockResolvedValueOnce(null);
+      const unauthBindRes = await POST(
+        new Request("https://test.local/api/auth/email/send-code", {
+          method: "POST",
+          body: JSON.stringify({ email: "user@example.com", purpose: "bind" }),
+        })
+      );
+      expect(unauthBindRes.status).toBe(401);
+
+      // Authenticated purpose="bind" skips Turnstile
+      mocks.isSmtpConfigured.mockResolvedValueOnce(true);
+      mocks.getCurrentAdmin.mockResolvedValueOnce({ id: "user-1", username: "alice" });
+      mocks.canSendVerificationCode.mockResolvedValueOnce({ allowed: true });
+      mocks.createVerificationCode.mockResolvedValueOnce("111222");
+      mocks.sendVerificationCodeEmail.mockResolvedValueOnce({ success: true });
+      const authBindRes = await POST(
+        new Request("https://test.local/api/auth/email/send-code", {
+          method: "POST",
+          body: JSON.stringify({ email: "user@example.com", purpose: "bind" }),
+        })
+      );
+      expect(authBindRes.status).toBe(200);
+      expect(mocks.enforceTurnstileVerification).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("POST /api/auth/email/login", () => {
@@ -232,6 +290,26 @@ describe("Email Auth Routes", () => {
         },
       });
       expect(mocks.prisma.localAdmin.create).not.toHaveBeenCalled();
+    });
+
+    it("rejects email login when Turnstile verification fails", async () => {
+      const { POST } = await import("./login/route");
+      mocks.enforceTurnstileVerification.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "人机验证未通过，请重试", code: "FORBIDDEN" }), { status: 403 })
+      );
+
+      const res = await POST(
+        new Request("https://test.local/api/auth/email/login", {
+          method: "POST",
+          body: JSON.stringify({ email: "user@example.com", code: "123456", turnstileToken: "bad" }),
+        })
+      );
+
+      expect(await readJson(res)).toEqual({
+        status: 403,
+        body: { error: "人机验证未通过，请重试", code: "FORBIDDEN" },
+      });
+      expect(mocks.verifyVerificationCode).not.toHaveBeenCalled();
     });
   });
 });

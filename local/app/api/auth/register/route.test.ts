@@ -14,10 +14,15 @@ const mocks = vi.hoisted(() => ({
   },
   sessionCookieOptions: vi.fn(() => ({ httpOnly: true, path: "/" })),
   signSession: vi.fn(async () => "signed-session-token"),
+  enforceTurnstileVerification: vi.fn(async () => null as Response | null),
 }));
 
 vi.mock("bcryptjs", () => ({
   default: { hash: mocks.bcryptHash },
+}));
+
+vi.mock("@local/lib/turnstile", () => ({
+  enforceTurnstileVerification: mocks.enforceTurnstileVerification,
 }));
 
 vi.mock("@local/lib/prisma", () => ({
@@ -47,6 +52,7 @@ describe("POST /api/auth/register", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearLocalRateLimitsForTests();
+    mocks.enforceTurnstileVerification.mockResolvedValue(null);
   });
 
   it("registers a new user successfully and sets the session cookie", async () => {
@@ -266,6 +272,31 @@ describe("POST /api/auth/register", () => {
           }),
         })
       );
+    });
+
+    it("rejects registration when Turnstile verification fails", async () => {
+      const { POST } = await import("./route");
+      mocks.enforceTurnstileVerification.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "人机验证未通过，请重试", code: "FORBIDDEN" }), { status: 403 })
+      );
+
+      const response = await POST(
+        new Request("https://local.test/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            username: "alice",
+            password: "password123",
+            passwordConfirm: "password123",
+            turnstileToken: "bad-token",
+          }),
+        })
+      );
+
+      expect(await readJson(response)).toEqual({
+        status: 403,
+        body: { error: "人机验证未通过，请重试", code: "FORBIDDEN" },
+      });
+      expect(mocks.prisma.localAdmin.create).not.toHaveBeenCalled();
     });
   });
 });

@@ -83,7 +83,7 @@ export default function AdminConsoleLayout({ children }: { children: React.React
       href: "/dashboard/admin",
       exact: true,
       label: "系统配置",
-      description: "SMTP 邮件服务与 OAuth 登录",
+      description: "SMTP、OAuth 与人机验证",
       icon: ServerCog,
     },
     {

@@ -13,6 +13,7 @@ import {
   localRateLimitResponse,
 } from "@local/lib/rate-limit";
 import { isValidEmail, USER_CREDENTIAL_MESSAGES } from "@local/lib/admin-credentials";
+import { getCurrentAdmin } from "@local/lib/auth";
 import { prisma } from "@local/lib/prisma";
 import {
   canSendVerificationCode,
@@ -20,6 +21,7 @@ import {
   type VerificationPurpose,
 } from "@local/lib/verification-code";
 import { isEmailWhitelisted, isSmtpConfigured, sendVerificationCodeEmail } from "@local/lib/email-service";
+import { enforceTurnstileVerification } from "@local/lib/turnstile";
 
 const VALID_PURPOSES: VerificationPurpose[] = [
   "login",
@@ -62,6 +64,16 @@ export async function POST(request: Request) {
 
   if (!VALID_PURPOSES.includes(purpose)) {
     return apiError("无效的验证场景", "BAD_REQUEST", 400);
+  }
+
+  if (purpose === "bind") {
+    const currentAdmin = await getCurrentAdmin();
+    if (!currentAdmin) {
+      return apiError("请先登录账户后再绑定邮箱", "UNAUTHORIZED", 401);
+    }
+  } else {
+    const turnstileError = await enforceTurnstileVerification(request, body);
+    if (turnstileError) return turnstileError;
   }
 
   // Specific validations per purpose

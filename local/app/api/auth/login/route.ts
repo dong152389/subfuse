@@ -10,6 +10,7 @@ import {
   localRateLimitResponse,
   resetLocalRateLimit,
 } from "@local/lib/rate-limit";
+import { enforceTurnstileVerification } from "@local/lib/turnstile";
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
@@ -39,6 +40,10 @@ export async function POST(request: Request) {
   if (!usernameLimit.allowed) {
     return localRateLimitResponse("Too many login attempts. Try again later.", usernameLimit.retryAfterSeconds);
   }
+
+  const turnstileError = await enforceTurnstileVerification(request, body);
+  if (turnstileError) return turnstileError;
+
   const selectFields = { id: true, username: true, passwordHash: true, isBanned: true, banReason: true } as const;
   let admin = null;
   if (username) {

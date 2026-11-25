@@ -17,6 +17,7 @@ import {
 } from "@local/lib/rate-limit";
 import { verifyVerificationCode } from "@local/lib/verification-code";
 import { getEmailWhitelistSuffixes, isEmailWhitelisted } from "@local/lib/email-service";
+import { enforceTurnstileVerification } from "@local/lib/turnstile";
 
 const REGISTER_WINDOW_MS = 15 * 60 * 1000;
 
@@ -47,6 +48,9 @@ export async function POST(request: Request) {
   if (credentialError) {
     return apiError(credentialError, "BAD_REQUEST", 400);
   }
+
+  const turnstileError = await enforceTurnstileVerification(request, body);
+  if (turnstileError) return turnstileError;
 
   // Check if email whitelist requires email verification for registration
   const whitelistSuffixes = await getEmailWhitelistSuffixes();
