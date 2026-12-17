@@ -540,4 +540,63 @@ describe("rule generator", () => {
       "special:experimental-cn",
     ]);
   });
+
+  it("emits Meta full/AI rules in canonical order and honors legacy category-ai-chat-!cn edits", () => {
+    const baseline = generateClashConfig({
+      nodes: [],
+      template: "full",
+      userConfig: {
+        enabledGroups: ["select", "auto", "ai", "meta", "final"],
+        enabledRules: ["select", "auto", "ai", "meta", "final"],
+        customRules: [],
+        ruleProviderBaseUrl: "https://example.com/rules",
+      },
+    });
+    const baselineRules = baseline.rules as string[];
+    const baselineProviders = baseline["rule-providers"] as Record<string, { url?: string }>;
+
+    expect(baselineRules).toContain("RULE-SET,meta-ai,🤖 AI 服务");
+    expect(baselineRules).toContain("RULE-SET,category-ai-!cn,🤖 AI 服务");
+    expect(baselineRules).toContain("RULE-SET,threads,📘 Meta 系");
+    expect(baselineRules).toContain("RULE-SET,meta,📘 Meta 系");
+    expect(baselineRules.indexOf("RULE-SET,meta-ai,🤖 AI 服务")).toBeLessThan(
+      baselineRules.indexOf("RULE-SET,category-ai-!cn,🤖 AI 服务")
+    );
+    expect(baselineProviders["meta-ai"]?.url).toBe("https://example.com/rules/geosite/meta-ai.mrs");
+    expect(baselineProviders.meta?.url).toBe("https://example.com/rules/geosite/meta.mrs");
+    expect(baselineProviders["category-ai-!cn"]?.url).toBe("https://example.com/rules/geosite/category-ai-!cn.mrs");
+
+    const disabledViaLegacy = generateClashConfig({
+      nodes: [],
+      template: "full",
+      userConfig: {
+        enabledGroups: ["select", "auto", "ai", "meta", "final"],
+        enabledRules: ["select", "auto", "ai", "meta", "final"],
+        customRules: [],
+        ruleProviderBaseUrl: "https://example.com/rules",
+      },
+      builtinRuleEdits: {
+        "module:ai:category-ai-chat-!cn": { enabled: false },
+      },
+    });
+    expect(disabledViaLegacy.rules as string[]).not.toContain("RULE-SET,category-ai-!cn,🤖 AI 服务");
+    expect(
+      (disabledViaLegacy["rule-providers"] as Record<string, unknown>)["category-ai-!cn"]
+    ).toBeUndefined();
+
+    const retargetedViaLegacy = generateClashConfig({
+      nodes: [],
+      template: "full",
+      userConfig: {
+        enabledGroups: ["select", "auto", "ai", "meta", "final"],
+        enabledRules: ["select", "auto", "ai", "meta", "final"],
+        customRules: [],
+        ruleProviderBaseUrl: "https://example.com/rules",
+      },
+      builtinRuleEdits: {
+        "module:ai:category-ai-chat-!cn": { target: "📘 Meta 系" },
+      },
+    });
+    expect(retargetedViaLegacy.rules as string[]).toContain("RULE-SET,category-ai-!cn,📘 Meta 系");
+  });
 });

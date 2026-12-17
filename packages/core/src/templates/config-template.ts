@@ -1,4 +1,5 @@
 import { PROXY_GROUP_MODULES } from "@subfuse/core/generator/proxy-groups";
+import { resolveCanonicalBuiltinRuleKey } from "@subfuse/core/generator/module-rules";
 import { normalizePersistedRuleOrder } from "@subfuse/core/generator/rules";
 import { ensureCustomRuleId, isCustomRuleType } from "@subfuse/core/rules/custom-rule-utils";
 import { normalizeCustomRuleValue } from "@subfuse/core/rules/custom-rule-value";
@@ -414,7 +415,7 @@ function parseBuiltinRuleEdits(value: unknown): { ok: true; value: true } | { ok
   if (value === undefined) return { ok: true, value: true };
   if (!isRecord(value)) return invalid("builtinRuleEdits 必须是对象");
   for (const [rawKey, rawEdit] of Object.entries(value)) {
-    const key = rawKey.trim();
+    const key = resolveCanonicalBuiltinRuleKey(rawKey);
     if (!BUILTIN_RULE_KEYS.has(key)) return invalid("builtinRuleEdits 包含未知内置规则");
     if (!isRecord(rawEdit)) return invalid("builtinRuleEdits 的值必须是对象");
     if ("target" in rawEdit) {

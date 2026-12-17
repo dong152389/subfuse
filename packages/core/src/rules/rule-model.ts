@@ -2,6 +2,7 @@ import type { BuiltinRuleEdit, BuiltinRuleEdits, CustomProxyGroup, CustomRuleSet
 import { DEFAULT_LOAD_BALANCE_STRATEGY, isLoadBalanceStrategy } from "@subfuse/core/types/config";
 import { normalizeProxyGroupAdvancedConfig } from "@subfuse/core/proxy-group-advanced";
 import { normalizeProxyGroupTargetRef } from "@subfuse/core/proxy-group-targets";
+import { resolveCanonicalBuiltinRuleKey } from "@subfuse/core/generator/module-rules";
 
 export const RULE_SET_PATH_RE = /^(geosite|geoip)\/[^/?#\s]+\.mrs$/i;
 
@@ -132,11 +133,15 @@ function normalizeBuiltinRuleEdit(item: unknown): BuiltinRuleEdit | null {
 export function normalizeBuiltinRuleEdits(value: unknown): BuiltinRuleEdits {
   if (!isRecord(value)) return {};
   const out: BuiltinRuleEdits = {};
+  const canonicalKeys = new Set<string>();
   for (const [rawKey, rawEdit] of Object.entries(value)) {
-    const key = rawKey.trim();
-    if (!key) continue;
+    const trimmedKey = rawKey.trim();
+    if (!trimmedKey) continue;
+    const key = resolveCanonicalBuiltinRuleKey(trimmedKey);
     const edit = normalizeBuiltinRuleEdit(rawEdit);
     if (!edit) continue;
+    if (trimmedKey !== key && canonicalKeys.has(key)) continue;
+    if (trimmedKey === key) canonicalKeys.add(key);
     out[key] = edit;
   }
   return out;

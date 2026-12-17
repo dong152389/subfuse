@@ -27,7 +27,7 @@ import {
   resolveModuleName,
   resolveModuleNameFromModule,
 } from "./rules";
-import { getModuleRuleOrderKey } from "./module-rules";
+import { getBuiltinRuleEdit } from "./module-rules";
 import { buildRuleSetUrlFromPath } from "@subfuse/core/rules/rule-model";
 import { buildTypedProxyGroup } from "./proxy-group-type";
 
@@ -487,7 +487,7 @@ export function generateRuleProviders(options: ProxyGroupGenerateOptions): Recor
     if (!enabledSet.has(proxyModule.id)) continue;
 
     for (const rule of proxyModule.rules) {
-      const edit = builtinRuleEdits?.[getModuleRuleOrderKey(proxyModule.id, rule.id)];
+      const edit = getBuiltinRuleEdit(builtinRuleEdits, proxyModule.id, rule.id);
       if (edit?.enabled === false) continue;
       providers[rule.id] = {
         type: "http",

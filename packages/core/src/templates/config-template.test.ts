@@ -272,4 +272,26 @@ describe("validateSubFuseTemplateConfig", () => {
 
     expect(result).toEqual({ ok: false, error: "至少需要一个可见代理组" });
   });
+
+  it("normalizes legacy module:ai:category-ai-chat-!cn edits and rule order keys", () => {
+    const result = validateSubFuseTemplateConfig(
+      validConfig({
+        enabledProxyGroups: [...getModulesForTemplate("minimal"), "ai"],
+        builtinRuleEdits: {
+          "module:ai:category-ai-chat-!cn": { enabled: false, target: "DIRECT" },
+        },
+        ruleOrder: ["module:ai:category-ai-chat-!cn", "module:global:geolocation-!cn"],
+      })
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.config.builtinRuleEdits).toEqual({
+      "module:ai:category-ai-!cn": { enabled: false, target: "DIRECT" },
+    });
+    expect(result.config.ruleOrder).toEqual([
+      "module:ai:category-ai-!cn",
+      "module:global:geolocation-!cn",
+    ]);
+  });
 });

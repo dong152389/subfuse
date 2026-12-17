@@ -5,7 +5,12 @@ import { supportsNoResolve } from "@subfuse/core/rules/custom-rule-types";
 import { resolveProxyGroupModuleName } from "@subfuse/core/proxy-group-name";
 import { isDisabledCustomProxyGroupTarget, resolveProxyGroupTargetName } from "@subfuse/core/proxy-group-targets";
 import { PROXY_GROUP_MODULES, type ProxyGroupModule, type ProxyGroupRule } from "./proxy-group-modules";
-import { getEffectiveModuleRules, getModuleRuleOrderKey } from "./module-rules";
+import {
+  getBuiltinRuleEdit,
+  getEffectiveModuleRules,
+  getModuleRuleOrderKey,
+  resolveCanonicalBuiltinRuleKey,
+} from "./module-rules";
 import { createPolicyTargetResolver } from "./policy-targets";
 
 type CustomRuleLike = Pick<CustomRule, "id" | "type" | "value" | "target" | "noResolve">;
@@ -130,7 +135,7 @@ function buildModuleRuleEntry(
   literalTargetNames?: readonly string[]
 ): GeneratedRuleEntry {
   const key = getModuleRuleOrderKey(module.id, rule.id);
-  const edit = builtinRuleEdits?.[key];
+  const edit = getBuiltinRuleEdit(builtinRuleEdits, module.id, rule.id);
   const defaultTarget = resolveModuleNameFromModule(module, proxyGroupNameOverrides);
   const moduleNames = buildModuleNameMap(proxyGroupNameOverrides);
   const targetName = resolveProxyGroupTargetName(edit?.target || defaultTarget, {
@@ -258,7 +263,7 @@ function normalizeRuleOrderInput(ruleOrder: string[] | undefined): string[] {
   const next: string[] = [];
   const seen = new Set<string>();
   for (const rawKey of ruleOrder) {
-    const key = typeof rawKey === "string" ? rawKey.trim() : "";
+    const key = typeof rawKey === "string" ? resolveCanonicalBuiltinRuleKey(rawKey) : "";
     if (!key || seen.has(key)) continue;
     seen.add(key);
     next.push(key);

@@ -1,3 +1,4 @@
+import type { BuiltinRuleEdit, BuiltinRuleEdits } from "@subfuse/core/types/config";
 import type { ProxyGroupModule, ProxyGroupRule } from "./proxy-group-modules";
 
 export type HiddenPresetRuleIds = Record<string, string[]>;
@@ -47,6 +48,33 @@ export function getExcludedModuleRuleIds(
 
 export function getModuleRuleOrderKey(moduleId: string, ruleId: string): string {
   return `module:${moduleId}:${ruleId}`;
+}
+
+export const LEGACY_BUILTIN_RULE_KEY_ALIASES: Record<string, string> = {
+  "module:ai:category-ai-chat-!cn": "module:ai:category-ai-!cn",
+};
+
+export function resolveCanonicalBuiltinRuleKey(key: string): string {
+  const trimmed = key.trim();
+  return LEGACY_BUILTIN_RULE_KEY_ALIASES[trimmed] ?? trimmed;
+}
+
+export function getBuiltinRuleEdit(
+  builtinRuleEdits: BuiltinRuleEdits | undefined,
+  moduleId: string,
+  ruleId: string
+): BuiltinRuleEdit | undefined {
+  if (!builtinRuleEdits) return undefined;
+  const canonicalKey = getModuleRuleOrderKey(moduleId, ruleId);
+  if (Object.prototype.hasOwnProperty.call(builtinRuleEdits, canonicalKey)) {
+    return builtinRuleEdits[canonicalKey];
+  }
+  for (const [legacyKey, targetKey] of Object.entries(LEGACY_BUILTIN_RULE_KEY_ALIASES)) {
+    if (targetKey === canonicalKey && Object.prototype.hasOwnProperty.call(builtinRuleEdits, legacyKey)) {
+      return builtinRuleEdits[legacyKey];
+    }
+  }
+  return undefined;
 }
 
 export function isPresetModuleRule(module: ProxyGroupModule, ruleId: string): boolean {
