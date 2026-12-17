@@ -38,6 +38,7 @@ import { ProxyGroupAdvancedPanel } from "./proxy-group-advanced-panel";
 import { ProxyGroupsModuleCard } from "./proxy-groups-module-card";
 import { GroupAdvancedSettingsDialog } from "./group-advanced-settings-dialog";
 import { findGroupListenerBinding } from "./group-listener-settings";
+import { RuleProviderMirrorSelector } from "./rule-provider-mirror-selector";
 
 const PROXY_GROUP_SECTION_LABEL_ROW_CLASS = "flex min-h-7 items-center gap-2";
 const PROXY_GROUP_SECTION_LABEL_CLASS = "text-xs text-fg-50";
@@ -46,6 +47,7 @@ const CUSTOM_CATEGORY_ID = "custom";
 export function ProxyGroupsCategories() {
   const {
     ruleProviderBaseUrl,
+    setRuleProviderBaseUrl,
     nodes = [],
     nodeNameFilter,
     testUrl,
@@ -321,12 +323,10 @@ export function ProxyGroupsCategories() {
           <div className={PROXY_GROUP_SECTION_LABEL_ROW_CLASS}>
             <p className={PROXY_GROUP_SECTION_LABEL_CLASS}>规则集 URL</p>
           </div>
-          <div
-            className="min-w-0 rounded-md border border-ink/10 bg-ink/5 px-3 py-2 font-mono text-xs text-fg-65"
-            title={ruleProviderBaseUrl}
-          >
-            <span className="block truncate">{ruleProviderBaseUrl}</span>
-          </div>
+          <RuleProviderMirrorSelector
+            value={ruleProviderBaseUrl}
+            onChange={setRuleProviderBaseUrl}
+          />
         </div>
         <div className="min-w-0 space-y-1">
           <div className={PROXY_GROUP_SECTION_LABEL_ROW_CLASS}>

@@ -14,15 +14,31 @@ const mocks = vi.hoisted(() => ({
   createSubscription: vi.fn(),
   deleteSubscription: vi.fn(),
   getSubscription: vi.fn(),
+  getUserQuota: vi.fn(),
   json: vi.fn(),
   jsonBodyError: vi.fn(),
   listSubscriptions: vi.fn(),
+  prisma: {
+    subscription: {
+      count: vi.fn(),
+    },
+  },
   readJsonBody: vi.fn(),
   refreshSubscription: vi.fn(),
   updateSubscription: vi.fn(),
   withCurrentAdmin: vi.fn(),
 }));
 
+const defaultQuota = {
+  maxSubscriptions: 50,
+  maxNodesPerSubscription: 2000,
+  maxCustomTemplates: 50,
+  maxImportSourcesPerType: 50,
+  canUseSubscriptionLink: true,
+};
+
+vi.mock("@local/lib/auth", () => ({ getUserQuota: mocks.getUserQuota }));
+vi.mock("@local/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@local/lib/api-auth", () => ({ withCurrentAdmin: mocks.withCurrentAdmin }));
 vi.mock("@local/lib/http", () => ({
   apiError: mocks.apiError,
@@ -45,6 +61,8 @@ const request = new Request("http://localhost/api/subscriptions", { method: "POS
 describe("local subscription route handlers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.getUserQuota.mockResolvedValue(defaultQuota);
+    mocks.prisma.subscription.count.mockResolvedValue(0);
     mocks.withCurrentAdmin.mockImplementation(async (handler: (admin: { id: string }) => unknown) =>
       handler({ id: "admin-1" })
     );
@@ -88,7 +106,17 @@ describe("local subscription route handlers", () => {
       body: { subscription: { id: "sub-1" } },
       status: 201,
     });
-    expect(mocks.createSubscription).toHaveBeenCalledWith("admin-1", { name: "A" });
+    expect(mocks.createSubscription).toHaveBeenCalledWith("admin-1", { name: "A" }, defaultQuota);
+
+    mocks.readJsonBody.mockResolvedValueOnce({ ok: true, value: { name: "QuotaHit" } });
+    mocks.getUserQuota.mockResolvedValueOnce({ ...defaultQuota, maxSubscriptions: 1 });
+    mocks.prisma.subscription.count.mockResolvedValueOnce(1);
+    await expect(createSubscriptionResponse(request)).resolves.toEqual({
+      message: "订阅数量已达上限（最大 1 个），请升级 VIP 会员。",
+      code: "FORBIDDEN",
+      status: 403,
+    });
+    expect(mocks.createSubscription).toHaveBeenCalledTimes(1);
 
     mocks.readJsonBody.mockResolvedValueOnce({ ok: true, value: { name: "" } });
     mocks.createSubscription.mockRejectedValueOnce(new Error("Name required"));

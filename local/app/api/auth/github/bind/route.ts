@@ -9,9 +9,12 @@ import {
 import {
   consumeLocalRateLimit,
   getTrustedClientRateLimitKey,
+  hashLocalRateLimitKey,
   localRateLimitResponse,
+  resetLocalRateLimit,
 } from "@local/lib/rate-limit";
 import { isValidEmail, USER_CREDENTIAL_MESSAGES } from "@local/lib/admin-credentials";
+import { isSetupRequired } from "@local/lib/auth";
 import { prisma } from "@local/lib/prisma";
 import { verifyGitHubBindTicket } from "@local/lib/github-oauth";
 import { verifyVerificationCode } from "@local/lib/verification-code";
@@ -29,6 +32,10 @@ export async function POST(request: Request) {
     if (!limit.allowed) {
       return localRateLimitResponse("操作过于频繁，请稍后再试", limit.retryAfterSeconds);
     }
+  }
+
+  if (await isSetupRequired()) {
+    return apiError("系统尚未完成管理员初始化，请先通过初始化流程创建管理员账号", "FORBIDDEN", 403);
   }
 
   const parsedBody = await readJsonBody(request, LOCAL_JSON_BODY_LIMITS.small);
@@ -61,11 +68,22 @@ export async function POST(request: Request) {
   const turnstileError = await enforceTurnstileVerification(request, body);
   if (turnstileError) return turnstileError;
 
+  const verifyRateKey = hashLocalRateLimitKey(`github-bind-${email}`);
+  const attemptLimit = consumeLocalRateLimit("github-bind-verify", verifyRateKey, {
+    limit: 5,
+    windowMs: 10 * 60 * 1000,
+  });
+  if (!attemptLimit.allowed) {
+    return localRateLimitResponse("验证码尝试次数过多，请重新获取验证码", attemptLimit.retryAfterSeconds);
+  }
+
   // Verify verification code
   const verifyResult = await verifyVerificationCode(email, "github_bind", code);
   if (!verifyResult.valid) {
     return apiError(verifyResult.error || "验证码错误或已过期", "UNAUTHORIZED", 401);
   }
+
+  resetLocalRateLimit("github-bind-verify", verifyRateKey);
 
   // Check if this githubId was already bound in between
   const githubTaken = await prisma.localAdmin.findUnique({
@@ -83,6 +101,7 @@ export async function POST(request: Request) {
       id: true,
       username: true,
       avatarUrl: true,
+      sessionVersion: true,
       isBanned: true,
       banReason: true,
       githubId: true,
@@ -90,7 +109,7 @@ export async function POST(request: Request) {
     },
   });
 
-  let authUser: { id: string; username: string };
+  let authUser: { id: string; username: string; sessionVersion?: number };
 
   if (existingUser) {
     if (existingUser.isBanned) {
@@ -115,7 +134,11 @@ export async function POST(request: Request) {
       },
     });
 
-    authUser = { id: existingUser.id, username: existingUser.username };
+    authUser = {
+      id: existingUser.id,
+      username: existingUser.username,
+      sessionVersion: typeof existingUser.sessionVersion === "number" ? existingUser.sessionVersion : 0,
+    };
   } else {
     // Create new user
     const whitelist = await isEmailWhitelisted(email);
@@ -166,9 +189,14 @@ export async function POST(request: Request) {
     user: { id: authUser.id, username: authUser.username },
   });
 
+  const sessionVersion = typeof authUser.sessionVersion === "number" ? authUser.sessionVersion : 0;
   response.cookies.set(
     SESSION_COOKIE,
-    await signSession({ adminId: authUser.id, username: authUser.username }),
+    await signSession({
+      adminId: authUser.id,
+      username: authUser.username,
+      ...(sessionVersion > 0 ? { sessionVersion } : {}),
+    }),
     sessionCookieOptions()
   );
 

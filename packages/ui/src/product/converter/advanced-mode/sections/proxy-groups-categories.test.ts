@@ -142,6 +142,12 @@ vi.mock("./group-advanced-settings-dialog", () => ({
     return null;
   },
 }));
+vi.mock("./rule-provider-mirror-selector", () => ({
+  RuleProviderMirrorSelector: (props: any) => {
+    mocks.captures.mirrorSelector = props;
+    return React.createElement("div", { title: props.value }, props.value);
+  },
+}));
 
 import { ProxyGroupsCategories } from "./proxy-groups-categories";
 import { generateProxyGroups } from "@subfuse/core/generator/proxy-groups";
@@ -288,6 +294,11 @@ describe("ProxyGroupsCategories", () => {
     expect(html).toContain("text-xs text-amber-300");
     expect(html).toContain('aria-label="高级模式"');
     expect(mocks.store.setRuleProviderBaseUrl).not.toHaveBeenCalled();
+    expect(mocks.captures.mirrorSelector.value).toBe("https://rules.example/base/");
+    mocks.captures.mirrorSelector.onChange("https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo");
+    expect(mocks.store.setRuleProviderBaseUrl).toHaveBeenCalledWith(
+      "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo"
+    );
 
     expect(mocks.captures.moduleCards).toHaveLength(1);
     expect(mocks.captures.moduleCards[0]).toEqual(

@@ -9,6 +9,8 @@ export type CurrentAdmin = {
   githubId?: string | null;
   githubUsername?: string | null;
   avatarUrl?: string | null;
+  isAdmin?: boolean;
+  sessionVersion?: number;
   isBanned?: boolean;
   banReason?: string | null;
   isVip?: boolean;
@@ -33,6 +35,8 @@ export async function getCurrentAdmin(): Promise<CurrentAdmin | null> {
       githubId: true,
       githubUsername: true,
       avatarUrl: true,
+      isAdmin: true,
+      sessionVersion: true,
       isBanned: true,
       banReason: true,
       isVip: true,
@@ -45,6 +49,9 @@ export async function getCurrentAdmin(): Promise<CurrentAdmin | null> {
     },
   });
   if (!admin || admin.isBanned) return null;
+  const expectedSessionVersion = typeof admin.sessionVersion === "number" ? admin.sessionVersion : 0;
+  const tokenSessionVersion = typeof session.sessionVersion === "number" ? session.sessionVersion : 0;
+  if (expectedSessionVersion !== tokenSessionVersion) return null;
   return admin;
 }
 
@@ -54,15 +61,24 @@ export async function isSetupRequired(): Promise<boolean> {
 }
 
 export async function isSystemAdmin(adminId: string): Promise<boolean> {
+  if (!adminId) return false;
   try {
-    if (typeof prisma?.localAdmin?.findFirst !== "function") return true;
+    if (typeof prisma?.localAdmin?.findUnique === "function") {
+      const user = await prisma.localAdmin.findUnique({
+        where: { id: adminId },
+        select: { id: true, isAdmin: true, isBanned: true },
+      });
+      if (!user || user.isBanned) return false;
+      if (typeof user.isAdmin === "boolean") return user.isAdmin;
+    }
+    if (typeof prisma?.localAdmin?.findFirst !== "function") return false;
     const firstAdmin = await prisma.localAdmin.findFirst({
       orderBy: { createdAt: "asc" },
       select: { id: true },
     });
-    return !firstAdmin || firstAdmin.id === adminId;
+    return Boolean(firstAdmin && firstAdmin.id === adminId);
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -130,19 +146,24 @@ export function resolveUserQuota(
 export async function getUserQuota(adminId: string): Promise<UserQuota> {
   try {
     if (typeof prisma?.localAdmin?.findUnique !== "function") return DEFAULT_USER_QUOTA;
-    const [admin, isSysAdmin] = await Promise.all([
-      prisma.localAdmin.findUnique({
+    const admin = await prisma.localAdmin
+      .findUnique({
         where: { id: adminId },
         select: {
+          isAdmin: true,
+          isBanned: true,
           isVip: true,
           vipExpiresAt: true,
           maxSubscriptions: true,
           maxCustomTemplates: true,
           maxNodesPerSubscription: true,
         },
-      }).catch(() => null),
-      isSystemAdmin(adminId).catch(() => false),
-    ]);
+      })
+      .catch(() => null);
+    const isSysAdmin =
+      typeof admin?.isAdmin === "boolean"
+        ? !admin.isBanned && admin.isAdmin
+        : await isSystemAdmin(adminId).catch(() => false);
     return resolveUserQuota(admin, isSysAdmin);
   } catch {
     return DEFAULT_USER_QUOTA;

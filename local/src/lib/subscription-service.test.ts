@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  SubscriptionOwnerBannedError,
   buildSubscriptionCacheExpiry,
   buildSubscriptionFetchCallbacks,
   createSubscription,
@@ -132,7 +133,11 @@ function node(name = "Node") {
   };
 }
 
-function row(overrides: Partial<SubscriptionRow> = {}): SubscriptionRow {
+function row(
+  overrides: Partial<SubscriptionRow> & {
+    owner?: { isBanned: boolean; banReason: string | null; isAdmin: boolean };
+  } = {}
+): SubscriptionRow & { owner?: { isBanned: boolean; banReason: string | null; isAdmin: boolean } } {
   return {
     id: "sub-1",
     ownerId: "owner-1",
@@ -154,6 +159,7 @@ function row(overrides: Partial<SubscriptionRow> = {}): SubscriptionRow {
     lastUpdatedAt: new Date("2026-06-01T03:00:00.000Z"),
     createdAt: new Date("2026-06-01T00:00:00.000Z"),
     updatedAt: new Date("2026-06-01T04:00:00.000Z"),
+    owner: { isBanned: false, banReason: null, isAdmin: true },
     autoUpdateState: {
       externalFailureCount: 2,
       failureSourceState: null,
@@ -671,5 +677,52 @@ describe("local subscription service", () => {
     );
     mocks.buildProxyProvidersFromConfig.mockReturnValueOnce({ provider: { url: "https://example.com/provider.yaml" } });
     await expect(generateSubscriptionYaml("provider-only")).resolves.toMatchObject({ yaml: "mixed-port: 7890\n" });
+
+    mocks.prisma.subscription.findUnique.mockResolvedValueOnce(
+      row({ owner: { isBanned: false, banReason: null, isAdmin: false } })
+    );
+    await expect(generateSubscriptionYaml("non-admin")).resolves.toMatchObject({ isAdmin: false });
+
+    mocks.prisma.subscription.update.mockClear();
+    mocks.prisma.subscription.findUnique.mockResolvedValueOnce(
+      row({ owner: { isBanned: true, banReason: "滥用", isAdmin: false } })
+    );
+    await expect(generateSubscriptionYaml("banned")).rejects.toThrow(SubscriptionOwnerBannedError);
+    expect(mocks.prisma.subscription.update).not.toHaveBeenCalled();
+  });
+
+  it("enforces maxImportSourcesPerType across config sources on create and update", async () => {
+    await expect(
+      createSubscription(
+        "owner-1",
+        {
+          name: "Too many yaml",
+          nodes: [node()],
+          config: {
+            sources: [
+              { id: "y1", type: "yaml", content: "proxies: []" },
+              { id: "y2", type: "yaml", content: "proxies: []" },
+            ],
+          },
+        },
+        { maxImportSourcesPerType: 1 }
+      )
+    ).rejects.toThrow("订阅导入源（YAML 配置）数量超过上限");
+
+    await expect(
+      updateSubscription(
+        "owner-1",
+        "sub-1",
+        {
+          config: {
+            sources: [
+              { id: "n1", type: "nodes", content: "ss://a" },
+              { id: "n2", type: "nodes", content: "ss://b" },
+            ],
+          },
+        },
+        { maxImportSourcesPerType: 1 }
+      )
+    ).rejects.toThrow("订阅导入源（节点列表）数量超过上限");
   });
 });

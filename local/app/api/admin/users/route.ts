@@ -56,10 +56,10 @@ export async function GET(request: Request) {
       where.isBanned = true;
     } else if (role === "vip") {
       where.isVip = true;
-    } else if (role === "admin" && firstAdmin) {
-      where.id = firstAdmin.id;
-    } else if (role === "user" && firstAdmin) {
-      where.id = { not: firstAdmin.id };
+    } else if (role === "admin") {
+      where.isAdmin = true;
+    } else if (role === "user") {
+      where.isAdmin = false;
     }
 
     const [total, users, totalUsers, totalVip, totalBanned, totalActiveToday] = await Promise.all([
@@ -82,6 +82,7 @@ export async function GET(request: Request) {
           lastLoginAt: true,
           isBanned: true,
           banReason: true,
+          isAdmin: true,
           isVip: true,
           vipExpiresAt: true,
           maxSubscriptions: true,
@@ -111,7 +112,7 @@ export async function GET(request: Request) {
       const isVipActive = Boolean(
         u.isVip && (!u.vipExpiresAt || u.vipExpiresAt.getTime() > Date.now())
       );
-      const isSysAdmin = Boolean(firstAdmin && u.id === firstAdmin.id);
+      const isSysAdmin = typeof u.isAdmin === "boolean" ? u.isAdmin : Boolean(firstAdmin && u.id === firstAdmin.id);
       const effectiveQuota = resolveUserQuota(u, isSysAdmin);
       return {
         id: u.id,

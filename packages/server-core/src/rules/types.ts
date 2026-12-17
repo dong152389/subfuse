@@ -101,6 +101,16 @@ export type CnRuleCandidateResponse = {
   code?: string;
 };
 
+export type PersistedRuleIndexRecord = Pick<
+  RemoteRuleIndex,
+  "geosite" | "geoip" | "fetchedAt" | "expiresAt"
+>;
+
+export type RuleIndexPersistence = {
+  load: () => Promise<PersistedRuleIndexRecord | null>;
+  save: (record: PersistedRuleIndexRecord) => Promise<void>;
+};
+
 export type RuleCatalogServiceOptions = {
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -108,6 +118,7 @@ export type RuleCatalogServiceOptions = {
   userAgent?: string;
   getGitHubToken?: () => string | undefined;
   logger?: Pick<Console, "warn" | "error" | "info">;
+  persistence?: RuleIndexPersistence;
 };
 
 export class RuleIndexUnavailableError extends Error {

@@ -15,6 +15,7 @@ const harness = vi.hoisted(() => ({
     logout: vi.fn(),
     user: null as null | {
       username: string;
+      isAdmin?: boolean;
       subscriptionCount: number;
       quota: { maxSubscriptions: number };
     },
@@ -138,7 +139,7 @@ describe("local source-import settings interactions", () => {
     vi.stubGlobal("window", { location: { href: "" } });
   });
 
-  it("finishes immediately for an anonymous visitor and runs effect cleanup", () => {
+  it("finishes immediately for an anonymous visitor without showing SSRF settings", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
@@ -146,7 +147,25 @@ describe("local source-import settings interactions", () => {
 
     expect(view.html).toContain("未登录");
     expect(view.setters[1]).toHaveBeenCalledWith(false);
-    expect(view.switches[0]).toMatchObject({ disabled: true, checked: false });
+    expect(view.switches).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+    view.cleanups[0]();
+  });
+
+  it("does not fetch SSRF settings or render SSRF card for regular non-admin users", () => {
+    harness.userState.user = {
+      username: "alice",
+      isAdmin: false,
+      subscriptionCount: 1,
+      quota: { maxSubscriptions: 1 },
+    };
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const view = renderSettings();
+
+    expect(view.html).not.toContain("订阅源安全");
+    expect(view.switches).toHaveLength(0);
     expect(fetchMock).not.toHaveBeenCalled();
     view.cleanups[0]();
   });
@@ -154,6 +173,7 @@ describe("local source-import settings interactions", () => {
   it("loads a valid persisted value for an authenticated administrator", async () => {
     harness.userState.user = {
       username: "admin",
+      isAdmin: true,
       subscriptionCount: 2,
       quota: { maxSubscriptions: 9 },
     };
@@ -176,6 +196,7 @@ describe("local source-import settings interactions", () => {
   ])("shows a load error for %s", async (_label, fetchResponse) => {
     harness.userState.user = {
       username: "admin",
+      isAdmin: true,
       subscriptionCount: 0,
       quota: { maxSubscriptions: 9 },
     };
@@ -191,6 +212,7 @@ describe("local source-import settings interactions", () => {
   it("does not update state after the settings effect is cancelled", async () => {
     harness.userState.user = {
       username: "admin",
+      isAdmin: true,
       subscriptionCount: 0,
       quota: { maxSubscriptions: 9 },
     };
@@ -212,6 +234,7 @@ describe("local source-import settings interactions", () => {
   it("ignores a rejected settings request after cancellation", async () => {
     harness.userState.user = {
       username: "",
+      isAdmin: true,
       subscriptionCount: 0,
       quota: { maxSubscriptions: 9 },
     };
@@ -233,6 +256,7 @@ describe("local source-import settings interactions", () => {
   it("saves a toggle and redirects after logout", async () => {
     harness.userState.user = {
       username: "admin",
+      isAdmin: true,
       subscriptionCount: 1,
       quota: { maxSubscriptions: 9 },
     };
@@ -264,6 +288,7 @@ describe("local source-import settings interactions", () => {
   ])("rolls back %s", async (_label, patchResponse) => {
     harness.userState.user = {
       username: "admin",
+      isAdmin: true,
       subscriptionCount: 1,
       quota: { maxSubscriptions: 9 },
     };

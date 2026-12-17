@@ -30,6 +30,17 @@ import { getUserQuota } from "./auth";
 export const MAX_NODES_PER_SUBSCRIPTION = 10000;
 export const CACHE_TTL_SECONDS = 3600;
 
+export class SubscriptionOwnerBannedError extends Error {
+  readonly banReason: string | null;
+
+  constructor(banReason?: string | null) {
+    const reasonMsg = banReason ? ` 原因：${banReason}` : "";
+    super(`该订阅所属账号已被管理员封禁，订阅已停用。${reasonMsg}`);
+    this.name = "SubscriptionOwnerBannedError";
+    this.banReason = banReason ?? null;
+  }
+}
+
 export type SubscriptionRow = {
   id: string;
   ownerId: string;
@@ -146,6 +157,38 @@ function buildLocalSubscriptionConfig(
   );
 }
 
+function assertImportSourcesWithinQuota(
+  urls: string[],
+  config: Record<string, unknown>,
+  maxPerType?: number
+): void {
+  if (maxPerType === undefined) return;
+  if (urls.length > maxPerType) {
+    throw new Error(`订阅链接导入源数量超过上限（每种最多 ${maxPerType} 个），请升级 VIP 会员。`);
+  }
+  const sources = Array.isArray(config.sources) ? config.sources : [];
+  if (sources.length === 0) return;
+
+  const counts = { url: 0, yaml: 0, nodes: 0 };
+  for (const item of sources) {
+    if (!isRecord(item)) continue;
+    if (item.type === "url") counts.url += 1;
+    else if (item.type === "yaml") counts.yaml += 1;
+    else if (item.type === "nodes") counts.nodes += 1;
+  }
+
+  const labels: Array<[keyof typeof counts, string]> = [
+    ["url", "订阅链接"],
+    ["yaml", "YAML 配置"],
+    ["nodes", "节点列表"],
+  ];
+  for (const [type, label] of labels) {
+    if (counts[type] > maxPerType) {
+      throw new Error(`订阅导入源（${label}）数量超过上限（每种最多 ${maxPerType} 个），请升级 VIP 会员。`);
+    }
+  }
+}
+
 function assertNodeNameFilterKeepsOutput(
   nodes: ParsedNode[],
   config: Record<string, unknown>
@@ -229,6 +272,7 @@ export async function createSubscription(
   if (urls.length === 0 && nodes.length === 0) throw new Error("At least one URL or node is required.");
 
   const config = buildLocalSubscriptionConfig(body);
+  assertImportSourcesWithinQuota(urls, config, quota?.maxImportSourcesPerType);
   assertNodeNameFilterKeepsOutput(nodes, config);
   const autoUpdateInterval = normalizeLocalAutoUpdateIntervalSeconds(body.autoUpdateInterval);
   const subscriptionInfo = normalizeSubscriptionInfoForPersistence(body.subscriptionInfo) ?? {};
@@ -291,6 +335,9 @@ export async function updateSubscription(
     const nextUrls = hasUrls ? normalizeSubscriptionUrlList(body.urls) : currentSecrets.urls;
     if (nextUrls.length === 0 && nextNodes.length === 0) {
       throw new Error("At least one URL or node is required.");
+    }
+    if (hasUrls || hasConfig) {
+      assertImportSourcesWithinQuota(nextUrls, nextConfig, quota?.maxImportSourcesPerType);
     }
     assertNodeNameFilterKeepsOutput(nextNodes, nextConfig);
   }
@@ -469,8 +516,17 @@ export async function refreshSubscription(ownerId: string, id: string) {
 }
 
 export async function generateSubscriptionYaml(token: string): Promise<GeneratedSubscriptionYaml | null> {
-  const row = await prisma.subscription.findUnique({ where: { token }, include: { autoUpdateState: true } });
+  const row = await prisma.subscription.findUnique({
+    where: { token },
+    include: {
+      autoUpdateState: true,
+      owner: { select: { isBanned: true, banReason: true, isAdmin: true } },
+    },
+  });
   if (!row) return null;
+  if (row.owner?.isBanned) {
+    throw new SubscriptionOwnerBannedError(row.owner.banReason);
+  }
   const secrets = readSubscriptionSecrets(row);
   const { testUrl, testInterval } = getEffectiveTestOptions(secrets.config);
   const proxyProviders = buildProxyProvidersFromConfig(secrets.config, { testUrl, testInterval });
@@ -488,6 +544,6 @@ export async function generateSubscriptionYaml(token: string): Promise<Generated
     subscriptionInfo: secrets.subscriptionInfo,
     cacheExpirySeconds: CACHE_TTL_SECONDS,
     autoUpdateIntervalSeconds: row.autoUpdateInterval,
-    isAdmin: true,
+    isAdmin: Boolean(row.owner?.isAdmin),
   };
 }

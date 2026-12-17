@@ -1,5 +1,11 @@
 import { withCurrentAdmin } from "@local/lib/api-auth";
 import { apiError, json, jsonBodyError, LOCAL_JSON_BODY_LIMITS, readJsonBody } from "@local/lib/http";
+import {
+  consumeLocalRateLimit,
+  getTrustedClientRateLimitKey,
+  hashLocalRateLimitKey,
+  localRateLimitResponse,
+} from "@local/lib/rate-limit";
 import { importSourceUrlDirect } from "@local/lib/source-import";
 import { buildSourceImportParseResult } from "@subfuse/server-core/subscription";
 
@@ -10,7 +16,26 @@ function getStringField(body: unknown, key: string): string {
 }
 
 export async function POST(request: Request) {
-  return withCurrentAdmin(async () => {
+  return withCurrentAdmin(async (admin) => {
+    const clientKey = getTrustedClientRateLimitKey(request);
+    if (clientKey) {
+      const clientLimit = consumeLocalRateLimit("source-import-client", clientKey, {
+        limit: 120,
+        windowMs: 15 * 60_000,
+      });
+      if (!clientLimit.allowed) {
+        return localRateLimitResponse("导入请求过于频繁，请稍后再试。", clientLimit.retryAfterSeconds);
+      }
+    }
+
+    const userLimit = consumeLocalRateLimit("source-import-user", hashLocalRateLimitKey(admin.id), {
+      limit: 60,
+      windowMs: 15 * 60_000,
+    });
+    if (!userLimit.allowed) {
+      return localRateLimitResponse("导入请求过于频繁，请稍后再试。", userLimit.retryAfterSeconds);
+    }
+
     const parsedBody = await readJsonBody(request, LOCAL_JSON_BODY_LIMITS.small);
     if (!parsedBody.ok) return jsonBodyError(parsedBody);
     const body = parsedBody.value;

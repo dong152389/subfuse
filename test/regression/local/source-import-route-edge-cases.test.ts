@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clearLocalRateLimitsForTests } from "@local/lib/rate-limit";
 
 const mocks = vi.hoisted(() => ({
   getCurrentAdmin: vi.fn(),
+  isSystemAdmin: vi.fn(),
   importSourceUrlDirect: vi.fn(),
   prisma: {
     localAdmin: {
@@ -11,7 +13,10 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@local/lib/auth", () => ({ getCurrentAdmin: mocks.getCurrentAdmin }));
+vi.mock("@local/lib/auth", () => ({
+  getCurrentAdmin: mocks.getCurrentAdmin,
+  isSystemAdmin: mocks.isSystemAdmin,
+}));
 vi.mock("@local/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@local/lib/source-import", () => ({
   importSourceUrlDirect: mocks.importSourceUrlDirect,
@@ -31,7 +36,9 @@ function request(pathname: string, body: unknown) {
 describe("local source-import route edge behavior", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearLocalRateLimitsForTests();
     mocks.getCurrentAdmin.mockResolvedValue({ id: "admin-1", username: "admin" });
+    mocks.isSystemAdmin.mockResolvedValue(true);
     mocks.importSourceUrlDirect.mockResolvedValue({
       ok: true,
       content: "ss://node",
@@ -90,5 +97,15 @@ describe("local source-import route edge behavior", () => {
       code: "BAD_REQUEST",
       error: "invalid subscription",
     });
+  });
+
+  it("rate limits excessive /api/source-import requests per user", async () => {
+    for (let i = 0; i < 60; i += 1) {
+      const res = await POST(request("/api/source-import", { url: "https://example.com/sub" }));
+      expect(res.status).toBe(200);
+    }
+
+    const limited = await POST(request("/api/source-import", { url: "https://example.com/sub" }));
+    expect(limited.status).toBe(429);
   });
 });

@@ -10,6 +10,10 @@ const mocks = vi.hoisted(() => {
     | {
         getGitHubToken: () => string;
         logger: typeof console;
+        persistence?: {
+          load: () => Promise<unknown>;
+          save: (record: unknown) => Promise<void>;
+        };
       }
     | undefined;
 
@@ -19,6 +23,10 @@ const mocks = vi.hoisted(() => {
         findUnique: vi.fn(),
         count: vi.fn(),
       },
+      systemSetting: {
+        findUnique: vi.fn(),
+        upsert: vi.fn(),
+      },
     },
     readSession: vi.fn(),
     encryptEncryptedFieldV2: vi.fn(),
@@ -27,6 +35,10 @@ const mocks = vi.hoisted(() => {
       (options: {
         getGitHubToken: () => string;
         logger: typeof console;
+        persistence?: {
+          load: () => Promise<unknown>;
+          save: (record: unknown) => Promise<void>;
+        };
       }) => {
         ruleCatalogOptions = options;
         return ruleService;
@@ -136,8 +148,8 @@ describe("local lib helpers", () => {
     await expect(getCurrentAdmin()).resolves.toBeNull();
 
     mocks.readSession.mockResolvedValueOnce({ adminId: "admin-1" });
-    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "admin-1", username: "root" });
-    await expect(getCurrentAdmin()).resolves.toEqual({ id: "admin-1", username: "root" });
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "admin-1", username: "root", sessionVersion: 0 });
+    await expect(getCurrentAdmin()).resolves.toEqual({ id: "admin-1", username: "root", sessionVersion: 0 });
     expect(mocks.prisma.localAdmin.findUnique).toHaveBeenCalledWith({
       where: { id: "admin-1" },
       select: {
@@ -148,14 +160,27 @@ describe("local lib helpers", () => {
         githubId: true,
         githubUsername: true,
         avatarUrl: true,
+        isAdmin: true,
+        sessionVersion: true,
         isBanned: true,
         banReason: true,
         isVip: true,
         vipExpiresAt: true,
+        maxSubscriptions: true,
+        maxCustomTemplates: true,
+        maxNodesPerSubscription: true,
         createdAt: true,
         updatedAt: true,
       },
     });
+
+    mocks.readSession.mockResolvedValueOnce({ adminId: "admin-1", sessionVersion: 0 });
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "admin-1", username: "root", sessionVersion: 1 });
+    await expect(getCurrentAdmin()).resolves.toBeNull();
+
+    mocks.readSession.mockResolvedValueOnce({ adminId: "admin-1", sessionVersion: 2 });
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "admin-1", username: "root", sessionVersion: 2 });
+    await expect(getCurrentAdmin()).resolves.toEqual({ id: "admin-1", username: "root", sessionVersion: 2 });
 
     mocks.prisma.localAdmin.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
     await expect(isSetupRequired()).resolves.toBe(true);
@@ -198,7 +223,7 @@ describe("local lib helpers", () => {
     expect(getStringField([], "name")).toBe("");
   });
 
-  it("exports the local rule catalog service methods", () => {
+  it("exports the local rule catalog service methods", async () => {
     expect(localRuleCatalogService).toBe(mocks.ruleService);
     expect(searchRules).toBe(mocks.ruleService.searchRules);
     expect(refreshRuleIndex).toBe(mocks.ruleService.refreshRuleIndex);
@@ -207,5 +232,24 @@ describe("local lib helpers", () => {
     if (!options) throw new Error("Expected local rule catalog options to be captured.");
     expect(options.getGitHubToken()).toBe("gh-token");
     expect(options.logger).toBe(console);
+    expect(options.persistence).toBeDefined();
+
+    mocks.prisma.systemSetting.findUnique.mockResolvedValueOnce({
+      value: JSON.stringify({ geosite: ["meta"], geoip: ["cn"], fetchedAt: 100, expiresAt: 200 }),
+    });
+    await expect(options.persistence?.load()).resolves.toEqual({
+      geosite: ["meta"],
+      geoip: ["cn"],
+      fetchedAt: 100,
+      expiresAt: 200,
+    });
+
+    const record = { geosite: ["google"], geoip: ["cn"], fetchedAt: 300, expiresAt: 400 };
+    await options.persistence?.save(record);
+    expect(mocks.prisma.systemSetting.upsert).toHaveBeenCalledWith({
+      where: { key: "rule_index_cache_v1" },
+      create: { key: "rule_index_cache_v1", value: JSON.stringify(record) },
+      update: { value: JSON.stringify(record) },
+    });
   });
 });

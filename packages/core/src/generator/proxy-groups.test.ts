@@ -517,4 +517,18 @@ describe("proxy group generator", () => {
     expect(filteredReject?.proxies).toEqual(["REJECT", "DIRECT", "Korea Node"]);
     expect(groups.find((group) => group.name === "🐟 漏网之鱼")?.proxies).toContain("Direct Local");
   });
+
+  it("normalizes trailing slashes when building rule-provider URLs", () => {
+    const providers = generateRuleProviders({
+      enabledModules: ["ai", "cn"],
+      ruleProviderBaseUrl: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo///",
+      experimentalCnUseCnRuleSet: true,
+    });
+
+    for (const provider of Object.values(providers)) {
+      if (!provider.url) continue;
+      expect(provider.url).not.toMatch(/https?:\/\/.*\/\//);
+      expect(provider.url.startsWith("https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/")).toBe(true);
+    }
+  });
 });

@@ -492,7 +492,7 @@ export function generateRuleProviders(options: ProxyGroupGenerateOptions): Recor
       providers[rule.id] = {
         type: "http",
         behavior: rule.behavior,
-        url: `${ruleProviderBaseUrl}/${rule.path}`,
+        url: buildRuleSetUrlFromPath(rule.path, ruleProviderBaseUrl),
         path: `./ruleset/${rule.id}.mrs`,
         interval: 86400,
         format: "mrs",
@@ -504,7 +504,7 @@ export function generateRuleProviders(options: ProxyGroupGenerateOptions): Recor
     providers[EXPERIMENTAL_CN_RULE.id] = {
       type: "http",
       behavior: EXPERIMENTAL_CN_RULE.behavior,
-      url: `${ruleProviderBaseUrl}/${EXPERIMENTAL_CN_RULE.path}`,
+      url: buildRuleSetUrlFromPath(EXPERIMENTAL_CN_RULE.path, ruleProviderBaseUrl),
       path: `./ruleset/${EXPERIMENTAL_CN_RULE.id}.mrs`,
       interval: 86400,
       format: "mrs",

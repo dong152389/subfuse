@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   sessionCookieOptions: vi.fn(() => ({ httpOnly: true, path: "/" })),
   signSession: vi.fn(async () => "test-session-token"),
   getCurrentAdmin: vi.fn(async () => null as { id: string; username: string } | null),
+  isSetupRequired: vi.fn(async () => false),
   enforceTurnstileVerification: vi.fn(async () => null as Response | null),
 }));
 
@@ -28,6 +29,7 @@ vi.mock("@local/lib/prisma", () => ({
 
 vi.mock("@local/lib/auth", () => ({
   getCurrentAdmin: mocks.getCurrentAdmin,
+  isSetupRequired: mocks.isSetupRequired,
 }));
 
 vi.mock("@local/lib/turnstile", () => ({
@@ -61,6 +63,7 @@ describe("Email Auth Routes", () => {
     vi.clearAllMocks();
     clearLocalRateLimitsForTests();
     mocks.getCurrentAdmin.mockResolvedValue(null);
+    mocks.isSetupRequired.mockResolvedValue(false);
     mocks.enforceTurnstileVerification.mockResolvedValue(null);
   });
 
@@ -310,6 +313,55 @@ describe("Email Auth Routes", () => {
         body: { error: "人机验证未通过，请重试", code: "FORBIDDEN" },
       });
       expect(mocks.verifyVerificationCode).not.toHaveBeenCalled();
+    });
+
+    it("blocks send-code and email login before initial admin setup completes", async () => {
+      const { POST: sendCode } = await import("./send-code/route");
+      const { POST: emailLogin } = await import("./login/route");
+      mocks.isSmtpConfigured.mockResolvedValueOnce(true);
+      mocks.isSetupRequired.mockResolvedValue(true);
+
+      const sendRes = await sendCode(
+        new Request("https://test.local/api/auth/email/send-code", {
+          method: "POST",
+          body: JSON.stringify({ email: "user@example.com", purpose: "register" }),
+        })
+      );
+      expect(sendRes.status).toBe(403);
+
+      const loginRes = await emailLogin(
+        new Request("https://test.local/api/auth/email/login", {
+          method: "POST",
+          body: JSON.stringify({ email: "user@example.com", code: "123456" }),
+        })
+      );
+      expect(loginRes.status).toBe(403);
+      expect(mocks.prisma.localAdmin.create).not.toHaveBeenCalled();
+    });
+
+    it("forwards non-zero sessionVersion during email login", async () => {
+      const { POST } = await import("./login/route");
+      mocks.verifyVerificationCode.mockResolvedValueOnce({ valid: true });
+      mocks.prisma.localAdmin.findFirst.mockResolvedValueOnce({
+        id: "user-1",
+        username: "testuser",
+        email: "user@example.com",
+        sessionVersion: 3,
+      });
+      mocks.prisma.localAdmin.update.mockResolvedValueOnce({});
+
+      const res = await POST(
+        new Request("https://test.local/api/auth/email/login", {
+          method: "POST",
+          body: JSON.stringify({ email: "user@example.com", code: "123456" }),
+        })
+      );
+      expect(res.status).toBe(200);
+      expect(mocks.signSession).toHaveBeenCalledWith({
+        adminId: "user-1",
+        username: "testuser",
+        sessionVersion: 3,
+      });
     });
   });
 });

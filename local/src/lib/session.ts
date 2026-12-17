@@ -15,6 +15,7 @@ const SESSION_REVOCATION_NAMESPACE = "subfuse-local";
 export type SessionPayload = {
   adminId: string;
   username: string;
+  sessionVersion?: number;
 };
 
 type VerifiedSession = SessionPayload & {
@@ -34,7 +35,15 @@ function key(): Uint8Array {
 }
 
 export async function signSession(payload: SessionPayload): Promise<string> {
-  return await new SignJWT({ username: payload.username })
+  const claims: Record<string, unknown> = { username: payload.username };
+  if (
+    typeof payload.sessionVersion === "number" &&
+    Number.isInteger(payload.sessionVersion) &&
+    payload.sessionVersion > 0
+  ) {
+    claims.sv = payload.sessionVersion;
+  }
+  return await new SignJWT(claims)
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.adminId)
     .setIssuer(SESSION_ISSUER)
@@ -54,12 +63,25 @@ async function verifySignedSession(token: string): Promise<VerifiedSession | nul
     const adminId = typeof payload.sub === "string" ? payload.sub : "";
     const username = typeof payload.username === "string" ? payload.username : "";
     if (!adminId || !username) return null;
+    if (
+      payload.sv !== undefined &&
+      (typeof payload.sv !== "number" || !Number.isInteger(payload.sv) || payload.sv < 0)
+    ) {
+      return null;
+    }
+    const sessionVersion = typeof payload.sv === "number" && payload.sv > 0 ? payload.sv : undefined;
     const identity = deriveSessionRevocationIdentity({
       namespace: SESSION_REVOCATION_NAMESPACE,
       token,
       claims: payload,
     });
-    return { adminId, username, expiresAt: identity.expiresAt, revocationKey: identity.key };
+    return {
+      adminId,
+      username,
+      ...(sessionVersion !== undefined ? { sessionVersion } : {}),
+      expiresAt: identity.expiresAt,
+      revocationKey: identity.key,
+    };
   } catch {
     return null;
   }
@@ -80,7 +102,13 @@ export async function readSession(): Promise<SessionPayload | null> {
       where: { revocationKey: session.revocationKey },
       select: { revocationKey: true },
     });
-    return revoked ? null : { adminId: session.adminId, username: session.username };
+    return revoked
+      ? null
+      : {
+          adminId: session.adminId,
+          username: session.username,
+          ...(session.sessionVersion !== undefined ? { sessionVersion: session.sessionVersion } : {}),
+        };
   } catch (error) {
     throw new SessionRevocationStoreUnavailableError(error);
   }

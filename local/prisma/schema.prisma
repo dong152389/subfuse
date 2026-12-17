@@ -20,6 +20,8 @@ model LocalAdmin {
   updatedAt    DateTime  @updatedAt
   lastLoginAt  DateTime?
   allowUnsafeSubscriptionSources Boolean @default(false)
+  isAdmin      Boolean   @default(false)
+  sessionVersion Int     @default(0)
   isBanned     Boolean   @default(false)
   banReason    String?
   isVip        Boolean   @default(false)

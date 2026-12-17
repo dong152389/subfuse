@@ -276,13 +276,12 @@ describe("local app pages and adapters", () => {
   it("renders local settings for anonymous and authenticated states", async () => {
     let html = renderToStaticMarkup(React.createElement(SettingsPage));
     expect(html).toContain("未登录");
-    expect(html).toContain("允许本机和局域网订阅");
-    expect(html).toContain("本机、局域网及其他保留地址都可作为订阅源");
+    expect(html).not.toContain("允许本机和局域网订阅");
     expect(html).toContain("/api/health/live");
     expect(mocks.buttons.find((button: any) => button.variant === "destructive")).toMatchObject({
       disabled: true,
     });
-    expect(mocks.switches[0]).toMatchObject({ checked: false, disabled: true });
+    expect(mocks.switches).toHaveLength(0);
 
     vi.stubGlobal("window", { location: { href: "" } });
     mocks.buttons = [];
@@ -290,11 +289,13 @@ describe("local app pages and adapters", () => {
     mocks.userState = {
       fetchUser: vi.fn(),
       logout: vi.fn(),
-      user: { username: "admin", subscriptionCount: 2, quota: { maxSubscriptions: 9999 } },
+      user: { username: "admin", isAdmin: true, subscriptionCount: 2, quota: { maxSubscriptions: 9999 } },
     };
     html = renderToStaticMarkup(React.createElement(SettingsPage));
     expect(html).toContain("admin");
     expect(html).toContain("2 / 9999");
+    expect(html).toContain("允许本机和局域网订阅");
+    expect(html).toContain("本机、局域网及其他保留地址都可作为订阅源");
     const logoutButton = mocks.buttons.find((button: any) => button.variant === "destructive");
     expect(logoutButton).toMatchObject({ disabled: false });
     expect(mocks.switches[0]).toMatchObject({ checked: false, disabled: true });

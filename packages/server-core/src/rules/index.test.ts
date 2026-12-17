@@ -429,5 +429,53 @@ describe("rule catalog service", () => {
     );
     expect(failingService.getCachedRuleIndex()).toEqual(expect.objectContaining({ geosite: ["google", "google-cn"] }));
   });
+
+  it("hydrates and persists rule index cache across cold starts and falls back to stale on refresh errors", async () => {
+    const persisted = {
+      geosite: ["openai", "meta"],
+      geoip: ["cn"],
+      fetchedAt: 1_000,
+      expiresAt: 10_000,
+    };
+    const load = vi.fn(async () => persisted);
+    const save = vi.fn(async () => undefined);
+    const fetchImpl = createTreeFetch(["geosite/google.mrs", "geoip/private.mrs"]);
+
+    const warmService = createRuleCatalogService({
+      fetchImpl,
+      now: () => 5_000,
+      cacheTtlMs: 9_000,
+      persistence: { load, save },
+    });
+
+    const loaded = await warmService.getRemoteRuleIndex();
+    expect(loaded).toMatchObject({ geosite: ["openai", "meta"], geoip: ["cn"], source: "remote" });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const skipped = await warmService.refreshRuleIndex();
+    expect(skipped).toMatchObject({ status: "skipped" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const refreshed = await warmService.refreshRuleIndex({ force: true });
+    expect(refreshed).toMatchObject({ status: "refreshed" });
+    expect(save).toHaveBeenCalledWith({
+      geosite: ["google"],
+      geoip: ["private"],
+      fetchedAt: 5_000,
+      expiresAt: 14_000,
+    });
+
+    const failingService = createRuleCatalogService({
+      fetchImpl: vi.fn(async () => textResponse("rate limit", 403)) as unknown as typeof fetch,
+      now: () => 20_000,
+      persistence: { load: vi.fn(async () => persisted), save: vi.fn(async () => undefined) },
+    });
+    await expect(failingService.getRemoteRuleIndex()).resolves.toMatchObject({
+      geosite: ["openai", "meta"],
+      geoip: ["cn"],
+      source: "stale",
+    });
+  });
 });
 

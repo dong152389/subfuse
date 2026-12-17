@@ -13,7 +13,7 @@ import {
   localRateLimitResponse,
 } from "@local/lib/rate-limit";
 import { isValidEmail, USER_CREDENTIAL_MESSAGES } from "@local/lib/admin-credentials";
-import { getCurrentAdmin } from "@local/lib/auth";
+import { getCurrentAdmin, isSetupRequired } from "@local/lib/auth";
 import { prisma } from "@local/lib/prisma";
 import {
   canSendVerificationCode,
@@ -48,6 +48,10 @@ export async function POST(request: Request) {
     if (!limit.allowed) {
       return localRateLimitResponse("请求过于频繁，请稍后再试", limit.retryAfterSeconds);
     }
+  }
+
+  if (await isSetupRequired()) {
+    return apiError("系统尚未完成管理员初始化，请先通过初始化流程创建管理员账号", "FORBIDDEN", 403);
   }
 
   const parsedBody = await readJsonBody(request, LOCAL_JSON_BODY_LIMITS.small);

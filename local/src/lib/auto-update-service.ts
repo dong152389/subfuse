@@ -18,6 +18,7 @@ import {
   type RefreshNodeSnapshotResult,
   type SubscriptionAutoUpdateStateFields,
 } from "@subfuse/server-core/subscription";
+import { resolveUserQuota } from "./auth";
 import { encryptJson } from "./crypto";
 import { prisma } from "./prisma";
 import {
@@ -33,8 +34,28 @@ import { JobLeaseLostError } from "./job-lease";
 type AutoUpdateSubscriptionRow = SubscriptionRow & {
   owner: {
     username: string | null;
+    isBanned?: boolean;
+    isAdmin?: boolean;
+    isVip?: boolean;
+    vipExpiresAt?: Date | null;
+    maxSubscriptions?: number | null;
+    maxCustomTemplates?: number | null;
+    maxNodesPerSubscription?: number | null;
   };
 };
+
+function resolveSubscriptionMaxNodes(subscription: AutoUpdateSubscriptionRow): number {
+  const owner = subscription.owner;
+  if (
+    !owner ||
+    (owner.isAdmin === undefined &&
+      owner.isVip === undefined &&
+      owner.maxNodesPerSubscription === undefined)
+  ) {
+    return MAX_NODES_PER_SUBSCRIPTION;
+  }
+  return resolveUserQuota(owner, Boolean(owner.isAdmin)).maxNodesPerSubscription;
+}
 
 type PreparedLocalRefresh = {
   config: Record<string, unknown>;
@@ -85,7 +106,8 @@ function staleOutcome(requestedHosts: string[]): CronUpdateOutcome {
 async function prepareLocalRefresh(
   subscription: AutoUpdateSubscriptionRow,
   currentAutoUpdateState: SubscriptionAutoUpdateStateFields,
-  attemptedAt: Date
+  attemptedAt: Date,
+  maxNodesPerSubscription: number
 ): Promise<PreparedLocalRefresh> {
   const secrets = readSubscriptionSecrets(subscription);
   const requestedHosts = extractHostsFromSubscriptionUrls(secrets.urls);
@@ -103,7 +125,7 @@ async function prepareLocalRefresh(
   const refreshResult = prepareRefreshCacheResult({
     config: secrets.config,
     snapshot,
-    maxNodesPerSubscription: MAX_NODES_PER_SUBSCRIPTION,
+    maxNodesPerSubscription,
   });
 
   return {
@@ -172,6 +194,7 @@ async function completeSuccess(params: {
   prepared: PreparedLocalRefresh;
   attemptedAt: Date;
   intervalSeconds: number;
+  maxNodesPerSubscription: number;
   assertLease?: () => Promise<void>;
 }): Promise<CronUpdateOutcome> {
   const refreshResult = params.prepared.refreshResult;
@@ -184,7 +207,7 @@ async function completeSuccess(params: {
     prepared: params.prepared,
     attemptedAt: params.attemptedAt,
     successAttemptedAt: cachedAt,
-    maxNodesPerSubscription: MAX_NODES_PER_SUBSCRIPTION,
+    maxNodesPerSubscription: params.maxNodesPerSubscription,
   });
   if (decision.kind !== "success") throw new Error(`Unexpected refresh completion decision: ${decision.kind}`);
   const persisted = await writeAutoUpdateState(
@@ -220,6 +243,7 @@ async function completeLocalRefresh(params: {
   prepared: PreparedLocalRefresh;
   attemptedAt: Date;
   intervalSeconds: number;
+  maxNodesPerSubscription: number;
   assertLease?: () => Promise<void>;
 }): Promise<CronUpdateOutcome> {
   const refreshResult = params.prepared.refreshResult;
@@ -230,7 +254,7 @@ async function completeLocalRefresh(params: {
       currentAutoUpdateState: params.currentAutoUpdateState,
       prepared: params.prepared,
       attemptedAt: params.attemptedAt,
-      maxNodesPerSubscription: MAX_NODES_PER_SUBSCRIPTION,
+      maxNodesPerSubscription: params.maxNodesPerSubscription,
     });
 
     if (decision.kind === "all_sources_failed") {
@@ -299,12 +323,30 @@ export async function runLocalSubscriptionAutoUpdateCron(
   await options.assertLease?.();
   const subscriptions = (await prisma.subscription.findMany({
     where: { autoUpdateInterval: { not: null } },
-    include: { owner: { select: { username: true } }, autoUpdateState: true },
+    include: {
+      owner: {
+        select: {
+          username: true,
+          isBanned: true,
+          isAdmin: true,
+          isVip: true,
+          vipExpiresAt: true,
+          maxSubscriptions: true,
+          maxCustomTemplates: true,
+          maxNodesPerSubscription: true,
+        },
+      },
+      autoUpdateState: true,
+    },
   })) as AutoUpdateSubscriptionRow[];
 
   const accumulator = createCronUpdateAccumulator(subscriptions.length);
   for (const subscription of subscriptions) {
     await options.assertLease?.();
+    if (subscription.owner?.isBanned) {
+      recordCronUpdateSkipped(accumulator);
+      continue;
+    }
     let requestedHosts: string[] = [];
     let attemptStartedAt: Date | null = null;
     try {
@@ -326,8 +368,14 @@ export async function runLocalSubscriptionAutoUpdateCron(
         continue;
       }
 
+      const maxNodesPerSubscription = resolveSubscriptionMaxNodes(subscription);
       attemptStartedAt = new Date();
-      const prepared = await prepareLocalRefresh(subscription, currentAutoUpdateState, attemptStartedAt);
+      const prepared = await prepareLocalRefresh(
+        subscription,
+        currentAutoUpdateState,
+        attemptStartedAt,
+        maxNodesPerSubscription
+      );
       requestedHosts = prepared.requestedHosts;
       const outcome = await completeLocalRefresh({
         subscription,
@@ -335,6 +383,7 @@ export async function runLocalSubscriptionAutoUpdateCron(
         prepared,
         attemptedAt: attemptStartedAt,
         intervalSeconds,
+        maxNodesPerSubscription,
         assertLease: options.assertLease,
       });
       applyCronUpdateOutcome(accumulator, outcome);

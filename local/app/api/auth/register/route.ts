@@ -5,6 +5,7 @@ import {
   isValidEmail,
   USER_CREDENTIAL_MESSAGES,
 } from "@local/lib/admin-credentials";
+import { isSetupRequired } from "@local/lib/auth";
 import { apiError, getStringField, jsonBodyError, LOCAL_JSON_BODY_LIMITS, readJsonBody } from "@local/lib/http";
 import { prisma } from "@local/lib/prisma";
 import { sessionCookieOptions, signSession, SESSION_COOKIE } from "@local/lib/session";
@@ -31,6 +32,10 @@ export async function POST(request: Request) {
     if (!clientLimit.allowed) {
       return localRateLimitResponse("Too many registration attempts. Try again later.", clientLimit.retryAfterSeconds);
     }
+  }
+
+  if (await isSetupRequired()) {
+    return apiError("系统尚未完成管理员初始化，请先通过初始化流程创建管理员账号", "FORBIDDEN", 403);
   }
 
   const parsedBody = await readJsonBody(request, LOCAL_JSON_BODY_LIMITS.small);
@@ -86,10 +91,19 @@ export async function POST(request: Request) {
     if (existingEmail) {
       return apiError(USER_CREDENTIAL_MESSAGES.emailExists, "CONFLICT", 409);
     }
+    const verifyRateKey = hashLocalRateLimitKey(`register-${email}`);
+    const attemptLimit = consumeLocalRateLimit("register-email-verify", verifyRateKey, {
+      limit: 5,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!attemptLimit.allowed) {
+      return localRateLimitResponse("验证码尝试次数过多，请重新获取验证码", attemptLimit.retryAfterSeconds);
+    }
     const verifyResult = await verifyVerificationCode(email, "register", code);
     if (!verifyResult.valid) {
       return apiError(verifyResult.error || "验证码错误或已过期", "UNAUTHORIZED", 401);
     }
+    resetLocalRateLimit("register-email-verify", verifyRateKey);
   }
 
   const usernameLimitKey = hashLocalRateLimitKey(username.toLowerCase());

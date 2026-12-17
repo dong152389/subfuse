@@ -18,6 +18,12 @@ vi.mock("@local/lib/rate-limit", () => ({
 }));
 vi.mock("@local/lib/subscription-service", () => ({
   generateSubscriptionYaml: mocks.generateSubscriptionYaml,
+  SubscriptionOwnerBannedError: class SubscriptionOwnerBannedError extends Error {
+    constructor(reason?: string | null) {
+      super(reason ? `banned: ${reason}` : "banned");
+      this.name = "SubscriptionOwnerBannedError";
+    }
+  },
 }));
 
 import { GET } from "./route";
@@ -88,5 +94,21 @@ describe("local subscription YAML route", () => {
       "token-hash",
       { limit: 120, windowMs: 60_000 }
     );
+  });
+
+  it("returns 403 FORBIDDEN when the subscription owner is banned", async () => {
+    const err = new Error("该订阅所属账号已被管理员封禁，订阅已停用。");
+    err.name = "SubscriptionOwnerBannedError";
+    mocks.generateSubscriptionYaml.mockRejectedValueOnce(err);
+
+    const response = await GET(new Request("https://local.test/config.yaml"), {
+      params: Promise.resolve({ id: "secret-token" }),
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "该订阅所属账号已被管理员封禁，订阅已停用。",
+      code: "FORBIDDEN",
+    });
   });
 });

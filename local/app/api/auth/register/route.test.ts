@@ -5,7 +5,8 @@ const mocks = vi.hoisted(() => ({
   bcryptHash: vi.fn(async () => "hashed-password"),
   getEmailWhitelistSuffixes: vi.fn(async (): Promise<string[]> => []),
   isEmailWhitelisted: vi.fn(async (): Promise<{ allowed: boolean; suffixes: string[] }> => ({ allowed: true, suffixes: [] })),
-  verifyVerificationCode: vi.fn(async () => ({ valid: true })),
+  isSetupRequired: vi.fn(async () => false),
+  verifyVerificationCode: vi.fn(async (): Promise<{ valid: boolean; error?: string }> => ({ valid: true })),
   prisma: {
     localAdmin: {
       findFirst: vi.fn(),
@@ -19,6 +20,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("bcryptjs", () => ({
   default: { hash: mocks.bcryptHash },
+}));
+
+vi.mock("@local/lib/auth", () => ({
+  isSetupRequired: mocks.isSetupRequired,
 }));
 
 vi.mock("@local/lib/turnstile", () => ({
@@ -52,6 +57,7 @@ describe("POST /api/auth/register", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearLocalRateLimitsForTests();
+    mocks.isSetupRequired.mockResolvedValue(false);
     mocks.enforceTurnstileVerification.mockResolvedValue(null);
   });
 
@@ -297,6 +303,68 @@ describe("POST /api/auth/register", () => {
         body: { error: "人机验证未通过，请重试", code: "FORBIDDEN" },
       });
       expect(mocks.prisma.localAdmin.create).not.toHaveBeenCalled();
+    });
+
+    it("blocks registration before initial admin setup completes", async () => {
+      const { POST } = await import("./route");
+      mocks.isSetupRequired.mockResolvedValueOnce(true);
+
+      const response = await POST(
+        new Request("https://local.test/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            username: "attacker",
+            password: "password123",
+            passwordConfirm: "password123",
+          }),
+        })
+      );
+
+      expect(await readJson(response)).toEqual({
+        status: 403,
+        body: {
+          error: "系统尚未完成管理员初始化，请先通过初始化流程创建管理员账号",
+          code: "FORBIDDEN",
+        },
+      });
+      expect(mocks.prisma.localAdmin.create).not.toHaveBeenCalled();
+    });
+
+    it("rate limits excessive registration verification code attempts per email", async () => {
+      const { POST } = await import("./route");
+      mocks.prisma.localAdmin.findFirst.mockResolvedValue(null);
+      mocks.verifyVerificationCode.mockResolvedValue({ valid: false, error: "验证码错误或已过期" });
+
+      for (let i = 0; i < 5; i += 1) {
+        const res = await POST(
+          new Request("https://local.test/api/auth/register", {
+            method: "POST",
+            body: JSON.stringify({
+              username: "bob_dev",
+              password: "password123",
+              passwordConfirm: "password123",
+              email: "bob@company.com",
+              code: "000000",
+            }),
+          })
+        );
+        expect(res.status).toBe(401);
+      }
+
+      const limited = await POST(
+        new Request("https://local.test/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            username: "bob_dev",
+            password: "password123",
+            passwordConfirm: "password123",
+            email: "bob@company.com",
+            code: "123456",
+          }),
+        })
+      );
+      expect(limited.status).toBe(429);
+      expect(mocks.verifyVerificationCode).toHaveBeenCalledTimes(5);
     });
   });
 });

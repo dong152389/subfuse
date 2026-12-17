@@ -482,4 +482,73 @@ describe("admin user management routes", () => {
       })
     );
   });
+
+  it("increments sessionVersion when admin resets a user's password and protects isAdmin users from ban/delete", async () => {
+    mocks.prisma.localAdmin.findFirst.mockResolvedValue({ id: "admin-1" });
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({
+      id: "user-5",
+      username: "reset_user",
+      isAdmin: false,
+    });
+    mocks.prisma.localAdmin.update.mockResolvedValueOnce({
+      id: "user-5",
+      username: "reset_user",
+      email: null,
+      isAdmin: false,
+      isBanned: false,
+      banReason: null,
+      isVip: false,
+      vipExpiresAt: null,
+      maxSubscriptions: null,
+      maxCustomTemplates: null,
+      maxNodesPerSubscription: null,
+      updatedAt: new Date(),
+    });
+
+    const resetRes = await updateUser(
+      new Request("https://local.test/api/admin/users/user-5", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: "new-password-123" }),
+      }),
+      { params: Promise.resolve({ id: "user-5" }) }
+    );
+    expect(resetRes.status).toBe(200);
+    expect(mocks.prisma.localAdmin.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "user-5" },
+        data: expect.objectContaining({
+          passwordHash: "hashed-password",
+          sessionVersion: { increment: 1 },
+        }),
+      })
+    );
+
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({
+      id: "admin-2",
+      username: "co_admin",
+      isAdmin: true,
+    });
+    const banAdminRes = await updateUser(
+      new Request("https://local.test/api/admin/users/admin-2", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isBanned: true }),
+      }),
+      { params: Promise.resolve({ id: "admin-2" }) }
+    );
+    expect(banAdminRes.status).toBe(400);
+
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({
+      id: "admin-2",
+      username: "co_admin",
+      isAdmin: true,
+    });
+    const deleteAdminRes = await deleteUser(
+      new Request("https://local.test/api/admin/users/admin-2", { method: "DELETE" }),
+      { params: Promise.resolve({ id: "admin-2" }) }
+    );
+    expect(deleteAdminRes.status).toBe(400);
+    expect(mocks.prisma.localAdmin.delete).not.toHaveBeenCalled();
+  });
 });

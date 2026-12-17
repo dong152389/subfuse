@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   verifyGitHubBindTicket: vi.fn(),
   verifyVerificationCode: vi.fn(),
   isEmailWhitelisted: vi.fn(async () => ({ allowed: true, suffixes: [] })),
+  isSetupRequired: vi.fn(async () => false),
   prisma: {
     localAdmin: {
       findUnique: vi.fn(),
@@ -16,6 +17,10 @@ const mocks = vi.hoisted(() => ({
   sessionCookieOptions: vi.fn(() => ({ httpOnly: true, path: "/" })),
   signSession: vi.fn(async () => "signed-session-token"),
   enforceTurnstileVerification: vi.fn(async () => null as Response | null),
+}));
+
+vi.mock("@local/lib/auth", () => ({
+  isSetupRequired: mocks.isSetupRequired,
 }));
 
 vi.mock("@local/lib/prisma", () => ({
@@ -52,6 +57,7 @@ describe("POST /api/auth/github/bind", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearLocalRateLimitsForTests();
+    mocks.isSetupRequired.mockResolvedValue(false);
     mocks.enforceTurnstileVerification.mockResolvedValue(null);
   });
 
@@ -407,5 +413,58 @@ describe("POST /api/auth/github/bind", () => {
       body: { error: "请先完成人机验证", code: "BAD_REQUEST" },
     });
     expect(mocks.verifyVerificationCode).not.toHaveBeenCalled();
+  });
+
+  it("blocks GitHub bind before initial admin setup completes", async () => {
+    const { POST } = await import("./route");
+    mocks.isSetupRequired.mockResolvedValueOnce(true);
+
+    const response = await POST(
+      new Request("https://local.test/api/auth/github/bind", {
+        method: "POST",
+        body: JSON.stringify({
+          ticket: "valid.ticket",
+          email: "alice@example.com",
+          code: "123456",
+        }),
+      })
+    );
+
+    expect(response.status).toBe(403);
+    expect(mocks.verifyGitHubBindTicket).not.toHaveBeenCalled();
+    expect(mocks.prisma.localAdmin.create).not.toHaveBeenCalled();
+  });
+
+  it("rate limits excessive GitHub bind verification attempts per email", async () => {
+    const { POST } = await import("./route");
+    mocks.verifyGitHubBindTicket.mockResolvedValue(validTicketPayload);
+    mocks.verifyVerificationCode.mockResolvedValue({ valid: false, error: "验证码错误或已过期" });
+
+    for (let i = 0; i < 5; i += 1) {
+      const res = await POST(
+        new Request("https://local.test/api/auth/github/bind", {
+          method: "POST",
+          body: JSON.stringify({
+            ticket: "valid.ticket",
+            email: "alice@example.com",
+            code: "000000",
+          }),
+        })
+      );
+      expect(res.status).toBe(401);
+    }
+
+    const limited = await POST(
+      new Request("https://local.test/api/auth/github/bind", {
+        method: "POST",
+        body: JSON.stringify({
+          ticket: "valid.ticket",
+          email: "alice@example.com",
+          code: "123456",
+        }),
+      })
+    );
+    expect(limited.status).toBe(429);
+    expect(mocks.verifyVerificationCode).toHaveBeenCalledTimes(5);
   });
 });

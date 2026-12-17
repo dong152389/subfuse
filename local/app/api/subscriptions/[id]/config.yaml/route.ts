@@ -1,5 +1,5 @@
 import { apiError } from "@local/lib/http";
-import { generateSubscriptionYaml } from "@local/lib/subscription-service";
+import { generateSubscriptionYaml, SubscriptionOwnerBannedError } from "@local/lib/subscription-service";
 import { buildSubscriptionResponseHeaders } from "@subfuse/server-core/subscription";
 import {
   consumeLocalRateLimit,
@@ -31,7 +31,19 @@ export async function GET(request: Request, { params }: RouteContext) {
   if (!tokenLimit.allowed) {
     return localRateLimitResponse("Too many subscription requests. Try again later.", tokenLimit.retryAfterSeconds);
   }
-  const result = await generateSubscriptionYaml(token);
+  let result: Awaited<ReturnType<typeof generateSubscriptionYaml>>;
+  try {
+    result = await generateSubscriptionYaml(token);
+  } catch (error) {
+    if (
+      (typeof SubscriptionOwnerBannedError === "function" &&
+        error instanceof SubscriptionOwnerBannedError) ||
+      (error instanceof Error && error.name === "SubscriptionOwnerBannedError")
+    ) {
+      return apiError(error.message, "FORBIDDEN", 403);
+    }
+    throw error;
+  }
   if (!result) return apiError("Subscription YAML not found.", "NOT_FOUND", 404);
   return new Response(result.yaml, {
     headers: buildSubscriptionResponseHeaders(result.name, result.subscriptionInfo, {

@@ -1,9 +1,11 @@
-import { withCurrentAdmin } from "@local/lib/api-auth";
+import { withSystemAdmin } from "@local/lib/api-auth";
 import { apiError, json, jsonBodyError, LOCAL_JSON_BODY_LIMITS, readJsonBody } from "@local/lib/http";
 import { prisma } from "@local/lib/prisma";
 
+const FORBIDDEN_MESSAGE = "仅系统管理员可管理订阅源安全设置";
+
 export async function GET() {
-  return withCurrentAdmin(async (admin) => {
+  return withSystemAdmin(async (admin) => {
     const settings = await prisma.localAdmin.findUnique({
       where: { id: admin.id },
       select: { allowUnsafeSubscriptionSources: true },
@@ -11,11 +13,11 @@ export async function GET() {
 
     if (!settings) return apiError("Local admin not found.", "NOT_FOUND", 404);
     return json(settings);
-  });
+  }, FORBIDDEN_MESSAGE);
 }
 
 export async function PATCH(request: Request) {
-  return withCurrentAdmin(async (admin) => {
+  return withSystemAdmin(async (admin) => {
     const parsedBody = await readJsonBody(request, LOCAL_JSON_BODY_LIMITS.small);
     if (!parsedBody.ok) return jsonBodyError(parsedBody);
     const body = parsedBody.value;
@@ -35,5 +37,5 @@ export async function PATCH(request: Request) {
     });
 
     return json(settings);
-  });
+  }, FORBIDDEN_MESSAGE);
 }

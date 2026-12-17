@@ -3,6 +3,12 @@ import { withCurrentAdmin } from "@local/lib/api-auth";
 import { apiError, getStringField, jsonBodyError, LOCAL_JSON_BODY_LIMITS, readJsonBody } from "@local/lib/http";
 import { isValidEmail, USER_CREDENTIAL_MESSAGES } from "@local/lib/admin-credentials";
 import { prisma } from "@local/lib/prisma";
+import {
+  consumeLocalRateLimit,
+  hashLocalRateLimitKey,
+  localRateLimitResponse,
+  resetLocalRateLimit,
+} from "@local/lib/rate-limit";
 import { verifyVerificationCode } from "@local/lib/verification-code";
 
 export async function POST(request: Request) {
@@ -35,11 +41,22 @@ export async function POST(request: Request) {
       return apiError(USER_CREDENTIAL_MESSAGES.emailExists, "CONFLICT", 409);
     }
 
+    const verifyRateKey = hashLocalRateLimitKey(`bind-email-${admin.id}-${email}`);
+    const attemptLimit = consumeLocalRateLimit("bind-email-verify", verifyRateKey, {
+      limit: 5,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!attemptLimit.allowed) {
+      return localRateLimitResponse("验证码尝试次数过多，请重新获取验证码", attemptLimit.retryAfterSeconds);
+    }
+
     // Verify code
     const verifyResult = await verifyVerificationCode(email, "bind", code);
     if (!verifyResult.valid) {
       return apiError(verifyResult.error || "验证码错误或已过期", "UNAUTHORIZED", 401);
     }
+
+    resetLocalRateLimit("bind-email-verify", verifyRateKey);
 
     await prisma.localAdmin.update({
       where: { id: admin.id },

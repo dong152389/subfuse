@@ -1,5 +1,7 @@
+import { getUserQuota } from "@local/lib/auth";
 import { withCurrentAdmin } from "@local/lib/api-auth";
 import { apiError, json, jsonBodyError, LOCAL_JSON_BODY_LIMITS, readJsonBody } from "@local/lib/http";
+import { prisma } from "@local/lib/prisma";
 import {
   createSubscription,
   deleteSubscription,
@@ -22,8 +24,18 @@ export async function createSubscriptionResponse(request: Request) {
     const parsedBody = await readJsonBody(request, LOCAL_JSON_BODY_LIMITS.subscription);
     if (!parsedBody.ok) return jsonBodyError(parsedBody);
 
+    const quota = await getUserQuota(admin.id);
+    const currentCount = await prisma.subscription.count({ where: { ownerId: admin.id } });
+    if (currentCount >= quota.maxSubscriptions) {
+      return apiError(
+        `订阅数量已达上限（最大 ${quota.maxSubscriptions} 个），请升级 VIP 会员。`,
+        "FORBIDDEN",
+        403
+      );
+    }
+
     try {
-      const subscription = await createSubscription(admin.id, parsedBody.value);
+      const subscription = await createSubscription(admin.id, parsedBody.value, quota);
       return json({ subscription }, 201);
     } catch (error) {
       return apiError(error instanceof Error ? error.message : "Unable to create subscription.", "BAD_REQUEST", 400);
@@ -48,8 +60,10 @@ export async function updateSubscriptionResponse(request: Request, id: string) {
       return apiError("Invalid JSON body.", "BAD_REQUEST", 400);
     }
 
+    const quota = await getUserQuota(admin.id);
+
     try {
-      const subscription = await updateSubscription(admin.id, id, body);
+      const subscription = await updateSubscription(admin.id, id, body, quota);
       if (!subscription) return apiError("Subscription not found.", "NOT_FOUND", 404);
       return json({ subscription });
     } catch (error) {

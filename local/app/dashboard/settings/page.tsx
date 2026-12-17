@@ -40,9 +40,11 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const isAdmin = Boolean(user?.isAdmin);
+
   React.useEffect(() => {
     let cancelled = false;
-    if (!user) {
+    if (!isAdmin) {
       setSourceImportLoading(false);
       return () => {
         cancelled = true;
@@ -70,7 +72,7 @@ export default function SettingsPage() {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [isAdmin]);
 
   const handleLogout = async () => {
     await logout();
@@ -173,24 +175,26 @@ export default function SettingsPage() {
           />
         )}
 
-        <Card>
-          <CardHeader className="flex flex-row items-center gap-3 space-y-0">
-            <div className="rounded-lg bg-emerald-500/20 p-2 text-emerald-300">
-              <Network className="h-5 w-5" />
-            </div>
-            <CardTitle className="text-base">订阅源安全</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <SwitchField
-              label="允许本机和局域网订阅"
-              description="开启后，本机、局域网及其他保留地址都可作为订阅源。仅在信任来源时开启。"
-              checked={allowUnsafeSubscriptionSources}
-              disabled={!user || sourceImportLoading || sourceImportSaving}
-              onCheckedChange={(checked) => void handleUnsafeSourceToggle(checked)}
-            />
-            {sourceImportError && <p className="text-xs text-red-300">{sourceImportError}</p>}
-          </CardContent>
-        </Card>
+        {isAdmin && (
+          <Card>
+            <CardHeader className="flex flex-row items-center gap-3 space-y-0">
+              <div className="rounded-lg bg-emerald-500/20 p-2 text-emerald-300">
+                <Network className="h-5 w-5" />
+              </div>
+              <CardTitle className="text-base">订阅源安全</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <SwitchField
+                label="允许本机和局域网订阅"
+                description="开启后，本机、局域网及其他保留地址都可作为订阅源。仅在信任来源时开启。"
+                checked={allowUnsafeSubscriptionSources}
+                disabled={!user || sourceImportLoading || sourceImportSaving}
+                onCheckedChange={(checked) => void handleUnsafeSourceToggle(checked)}
+              />
+              {sourceImportError && <p className="text-xs text-red-300">{sourceImportError}</p>}
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader className="flex flex-row items-center gap-3 space-y-0">

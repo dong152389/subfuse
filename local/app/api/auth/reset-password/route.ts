@@ -94,6 +94,7 @@ export async function POST(request: Request) {
     where: { id: user.id },
     data: {
       passwordHash,
+      sessionVersion: { increment: 1 },
       updatedAt: new Date(),
     },
   });

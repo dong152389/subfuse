@@ -1,8 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  prisma: {
+    localAdmin: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+    },
+  },
+}));
+
+vi.mock("./prisma", () => ({
+  prisma: mocks.prisma,
+}));
+
 import {
   ADMIN_USER_QUOTA,
   DEFAULT_USER_QUOTA,
   VIP_USER_QUOTA,
+  isSystemAdmin,
   resolveUserQuota,
 } from "./auth";
 
@@ -94,5 +109,35 @@ describe("resolveUserQuota", () => {
     );
     expect(quota.maxSubscriptions).toBe(DEFAULT_USER_QUOTA.maxSubscriptions);
     expect(quota.maxCustomTemplates).toBe(DEFAULT_USER_QUOTA.maxCustomTemplates);
+  });
+});
+
+describe("isSystemAdmin", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("returns true for unbanned system admins and false for regular/banned/missing users", async () => {
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "admin-1", isAdmin: true, isBanned: false });
+    await expect(isSystemAdmin("admin-1")).resolves.toBe(true);
+
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "user-1", isAdmin: false, isBanned: false });
+    await expect(isSystemAdmin("user-1")).resolves.toBe(false);
+
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "admin-1", isAdmin: true, isBanned: true });
+    await expect(isSystemAdmin("admin-1")).resolves.toBe(false);
+
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce(null);
+    await expect(isSystemAdmin("missing")).resolves.toBe(false);
+    await expect(isSystemAdmin("")).resolves.toBe(false);
+  });
+
+  it("fails closed when database lookup throws or legacy fallback returns null", async () => {
+    mocks.prisma.localAdmin.findUnique.mockRejectedValueOnce(new Error("db error"));
+    await expect(isSystemAdmin("admin-1")).resolves.toBe(false);
+
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "admin-1" });
+    mocks.prisma.localAdmin.findFirst.mockResolvedValueOnce(null);
+    await expect(isSystemAdmin("admin-1")).resolves.toBe(false);
   });
 });

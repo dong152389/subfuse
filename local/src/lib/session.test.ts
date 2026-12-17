@@ -90,6 +90,16 @@ describe("local session helpers", () => {
       sub: "admin-1",
       username: "ry",
     });
+
+    await expect(signSession({ adminId: "admin-1", username: "ry", sessionVersion: 0 })).resolves.toBe(
+      "signed-session-token"
+    );
+    expect(mocks.signPayload).not.toHaveProperty("sv");
+
+    await expect(signSession({ adminId: "admin-1", username: "ry", sessionVersion: 3 })).resolves.toBe(
+      "signed-session-token"
+    );
+    expect(mocks.signPayload).toMatchObject({ sub: "admin-1", username: "ry", sv: 3 });
   });
 
   it("reads valid sessions and rejects missing, malformed, or invalid tokens", async () => {
@@ -97,6 +107,16 @@ describe("local session helpers", () => {
 
     mocks.cookieValue = "header.payload.signature";
     await expect(readSession()).resolves.toEqual({ adminId: "admin-1", username: "ry" });
+
+    mocks.jwtVerify.mockResolvedValueOnce({
+      payload: { exp: 4102444800, iss: "subfuse-local", jti: "session-2", sub: "admin-1", username: "ry", sv: 2 },
+    });
+    await expect(readSession()).resolves.toEqual({ adminId: "admin-1", username: "ry", sessionVersion: 2 });
+
+    mocks.jwtVerify.mockResolvedValueOnce({
+      payload: { exp: 4102444800, iss: "subfuse-local", jti: "session-3", sub: "admin-1", username: "ry", sv: -1 },
+    });
+    await expect(readSession()).resolves.toBeNull();
 
     mocks.prisma.revokedSession.findUnique.mockResolvedValueOnce({ revocationKey: "revoked" });
     await expect(readSession()).resolves.toBeNull();

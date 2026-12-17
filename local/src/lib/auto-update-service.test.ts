@@ -348,4 +348,59 @@ describe("local subscription auto update service", () => {
     });
     expect(console.info).not.toHaveBeenCalled();
   });
+
+  it("skips subscriptions owned by banned users without refreshing", async () => {
+    mocks.prisma.subscription.findMany.mockResolvedValueOnce([
+      {
+        ...subscription,
+        owner: { username: "banned", isBanned: true, isAdmin: false, isVip: false },
+      },
+    ]);
+
+    await expect(runLocalSubscriptionAutoUpdateCron(now)).resolves.toEqual(
+      expect.objectContaining({ total: 1, skipped: 1 })
+    );
+    expect(mocks.refreshNodeSnapshot).not.toHaveBeenCalled();
+    expect(mocks.prisma.subscription.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("enforces per-owner node quotas for regular and VIP users instead of 10000", async () => {
+    mocks.prisma.subscription.findMany.mockResolvedValueOnce([
+      {
+        ...subscription,
+        id: "sub-regular",
+        owner: { username: "regular", isBanned: false, isAdmin: false, isVip: false },
+      },
+      {
+        ...subscription,
+        id: "sub-vip-override",
+        owner: {
+          username: "vip",
+          isBanned: false,
+          isAdmin: false,
+          isVip: true,
+          maxNodesPerSubscription: 3500,
+        },
+      },
+    ]);
+
+    await runLocalSubscriptionAutoUpdateCron(now);
+
+    expect(mocks.prepareRefreshCacheResult).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ maxNodesPerSubscription: 200 })
+    );
+    expect(mocks.prepareRefreshCacheResult).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ maxNodesPerSubscription: 3500 })
+    );
+    expect(mocks.resolveAutomaticRefreshCompletionDecision).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ maxNodesPerSubscription: 200 })
+    );
+    expect(mocks.resolveAutomaticRefreshCompletionDecision).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ maxNodesPerSubscription: 3500 })
+    );
+  });
 });

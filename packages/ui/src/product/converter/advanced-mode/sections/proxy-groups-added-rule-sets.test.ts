@@ -172,6 +172,7 @@ vi.mock("@subfuse/ui/store/config-store", () => {
 });
 
 import { ProxyGroupsAddedRuleSets } from "./proxy-groups-added-rule-sets";
+import * as ruleSetResolution from "./use-rule-set-resolution";
 import { PROXY_GROUP_MODULES } from "@subfuse/core/generator/proxy-groups";
 import {
   RULE_EDIT_ACTIONS_CLASS,
@@ -690,6 +691,48 @@ describe("ProxyGroupsAddedRuleSets", () => {
     );
     expect(stateMock.setters[0]).toHaveBeenCalledWith(null);
     expect(stateMock.setters[1]).toHaveBeenCalledWith(null);
+  });
+
+  it("strips known CDN mirror prefixes in display and resolves relative paths against store ruleProviderBaseUrl", () => {
+    const mirrorBase = "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo";
+    mocks.store.ruleProviderBaseUrl = `${mirrorBase}/`;
+    mocks.ruleSets = [
+      {
+        ...moduleItem,
+        path: `${mirrorBase}/geosite/openai.mrs`,
+      },
+    ];
+
+    const { html } = renderAdded();
+    expect(html).toContain("geosite/openai");
+    expect(html).not.toContain(mirrorBase);
+
+    mocks.ruleSets = [moduleItem];
+    const resolveSpy = vi.spyOn(ruleSetResolution, "resolveRuleSetUrl");
+    renderAdded({
+      0: moduleItem.key,
+      1: {
+        path: "geosite/openai.mrs",
+        targetValue: "module:auto",
+        noResolve: false,
+      },
+    });
+    mocks.captures.buttons
+      .find((props: any) => props.title === "保存规则集")
+      .onClick();
+    expect(resolveSpy).toHaveBeenCalledWith(
+      `${mirrorBase}/geosite/openai.mrs`,
+      undefined,
+      expect.any(AbortSignal),
+    );
+    expect(mocks.store.updateModuleRule).toHaveBeenCalledWith("auto", "rule-a", {
+      id: "rule-a",
+      name: "Rule A",
+      behavior: "domain",
+      format: "mrs",
+      path: "geosite/openai.mrs",
+    });
+    resolveSpy.mockRestore();
   });
 
 });

@@ -117,11 +117,36 @@ describe("local auth and health routes", () => {
 
     expect(mocks.prisma.localAdmin.findUnique).toHaveBeenCalledWith({
       where: { email: "alice@example.com" },
-      select: { id: true, username: true, passwordHash: true, isBanned: true, banReason: true },
+      select: { id: true, username: true, passwordHash: true, sessionVersion: true, isBanned: true, banReason: true },
     });
     expect(await readJson(response)).toEqual({
       status: 200,
       body: { success: true, user: { id: "user-2", username: "alice" } },
+    });
+  });
+
+  it("forwards non-zero sessionVersion when signing login session", async () => {
+    const { POST } = await import("./login/route");
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({
+      id: "user-3",
+      username: "bob",
+      passwordHash: "hash",
+      sessionVersion: 4,
+    });
+    mocks.bcryptCompare.mockResolvedValueOnce(true);
+
+    const response = await POST(
+      new Request("https://local.test/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: "bob", password: "secret" }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.signSession).toHaveBeenCalledWith({
+      adminId: "user-3",
+      username: "bob",
+      sessionVersion: 4,
     });
   });
 
@@ -232,6 +257,24 @@ describe("local auth and health routes", () => {
     response = await GET();
     payload = await response.json();
     expect(payload).toEqual({ setupRequired: true, authenticated: false, user: null });
+  });
+
+  it("derives isAdmin fail-closed in auth me when findFirst returns null or errors", async () => {
+    const { GET } = await import("./me/route");
+    mocks.isSetupRequired.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    mocks.getCurrentAdmin
+      .mockResolvedValueOnce({ id: "user-9", username: "user9", isVip: false })
+      .mockResolvedValueOnce({ id: "admin-1", username: "admin", isAdmin: true });
+    mocks.prisma.localAdmin.findFirst.mockResolvedValueOnce(null);
+    mocks.prisma.subscription.count.mockResolvedValue(0);
+    mocks.prisma.localTemplate.count.mockResolvedValue(0);
+
+    const firstRes = await (await GET()).json();
+    expect(firstRes.user.isAdmin).toBe(false);
+
+    const secondRes = await (await GET()).json();
+    expect(secondRes.user.isAdmin).toBe(true);
+    expect(mocks.prisma.localAdmin.findFirst).toHaveBeenCalledTimes(1);
   });
 
   it("rejects login for banned user and returns ban reason", async () => {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getCurrentAdmin } from "@local/lib/auth";
+import { getCurrentAdmin, getUserQuota } from "@local/lib/auth";
 import {
   createSubscription,
   deleteSubscription,
@@ -18,6 +18,15 @@ import * as pluralRefreshRoute from "../app/api/subscriptions/[id]/refresh/route
 
 vi.mock("@local/lib/auth", () => ({
   getCurrentAdmin: vi.fn(),
+  getUserQuota: vi.fn(),
+}));
+
+vi.mock("@local/lib/prisma", () => ({
+  prisma: {
+    subscription: {
+      count: vi.fn(async () => 0),
+    },
+  },
 }));
 
 vi.mock("@local/lib/subscription-service", () => ({
@@ -31,6 +40,13 @@ vi.mock("@local/lib/subscription-service", () => ({
 }));
 
 const admin = { id: "admin-1", username: "root" };
+const defaultQuota = {
+  maxSubscriptions: 50,
+  maxNodesPerSubscription: 2000,
+  maxCustomTemplates: 50,
+  maxImportSourcesPerType: 50,
+  canUseSubscriptionLink: true,
+};
 const subscription = {
   id: "sub-1",
   name: "Main",
@@ -88,6 +104,7 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(getCurrentAdmin).mockResolvedValue(admin);
+  vi.mocked(getUserQuota).mockResolvedValue(defaultQuota);
   vi.mocked(createSubscription).mockResolvedValue(subscription as never);
   vi.mocked(deleteSubscription).mockResolvedValue(true);
   vi.mocked(generateSubscriptionYaml).mockResolvedValue({
@@ -122,7 +139,7 @@ describe("local subscription routes", () => {
     const createResponse = await pluralCollectionRoute.POST(jsonRequest("http://local.test/api/subscriptions", fullConfigPayload));
     expect(createResponse.status).toBe(201);
     expect(await readJson(createResponse)).toEqual({ subscription });
-    expect(createSubscription).toHaveBeenCalledWith("admin-1", fullConfigPayload);
+    expect(createSubscription).toHaveBeenCalledWith("admin-1", fullConfigPayload, defaultQuota);
   });
 
   it("rejects subscription bodies above 16 MiB", async () => {
@@ -151,7 +168,12 @@ describe("local subscription routes", () => {
       params
     );
     expect(updateResponse.status).toBe(200);
-    expect(updateSubscription).toHaveBeenCalledWith("admin-1", "sub-1", { ...fullConfigPayload, name: "Renamed" });
+    expect(updateSubscription).toHaveBeenCalledWith(
+      "admin-1",
+      "sub-1",
+      { ...fullConfigPayload, name: "Renamed" },
+      defaultQuota
+    );
 
     const refreshResponse = await pluralRefreshRoute.POST(new Request("http://local.test/api/subscriptions/sub-1/refresh"), params);
     expect(refreshResponse.status).toBe(200);

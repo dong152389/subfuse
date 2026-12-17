@@ -4,8 +4,9 @@ import { prisma } from "@local/lib/prisma";
 
 export async function GET() {
   const [setupRequired, admin] = await Promise.all([isSetupRequired(), getCurrentAdmin()]);
+  const needsLegacyFirstAdminLookup = Boolean(admin && typeof admin.isAdmin !== "boolean");
   const firstAdminPromise =
-    admin && typeof prisma.localAdmin.findFirst === "function"
+    needsLegacyFirstAdminLookup && typeof prisma.localAdmin.findFirst === "function"
       ? Promise.resolve(prisma.localAdmin.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } })).catch(() => null)
       : Promise.resolve(null);
   const [subscriptionCount, templateCount, firstAdmin] = admin
@@ -15,7 +16,9 @@ export async function GET() {
         firstAdminPromise,
       ])
     : [0, 0, null];
-  const isAdmin = Boolean(admin && (!firstAdmin || admin.id === firstAdmin.id));
+  const isAdmin = Boolean(
+    admin && (typeof admin.isAdmin === "boolean" ? admin.isAdmin : firstAdmin && admin.id === firstAdmin.id)
+  );
   const isVipActive = Boolean(
     admin?.isVip && (!admin.vipExpiresAt || new Date(admin.vipExpiresAt).getTime() > Date.now())
   );

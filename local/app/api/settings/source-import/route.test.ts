@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   getCurrentAdmin: vi.fn(),
+  isSystemAdmin: vi.fn(),
   prisma: {
     localAdmin: {
       findUnique: vi.fn(),
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@local/lib/auth", () => ({
   getCurrentAdmin: mocks.getCurrentAdmin,
+  isSystemAdmin: mocks.isSystemAdmin,
 }));
 
 vi.mock("@local/lib/prisma", () => ({
@@ -36,6 +38,22 @@ describe("local source import settings route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getCurrentAdmin.mockResolvedValue({ id: "admin-1", username: "admin" });
+    mocks.isSystemAdmin.mockResolvedValue(true);
+  });
+
+  it("requires system admin privileges for reads and writes", async () => {
+    mocks.isSystemAdmin.mockResolvedValue(false);
+
+    await expect(readJson(await GET())).resolves.toEqual({
+      status: 403,
+      body: { error: "仅系统管理员可管理订阅源安全设置", code: "FORBIDDEN" },
+    });
+    await expect(readJson(await PATCH(patchRequest(JSON.stringify({ allowUnsafeSubscriptionSources: true }))))).resolves.toEqual({
+      status: 403,
+      body: { error: "仅系统管理员可管理订阅源安全设置", code: "FORBIDDEN" },
+    });
+    expect(mocks.prisma.localAdmin.findUnique).not.toHaveBeenCalled();
+    expect(mocks.prisma.localAdmin.update).not.toHaveBeenCalled();
   });
 
   it("requires the local administrator for reads and writes", async () => {

@@ -46,8 +46,28 @@ export async function canSendVerificationCode(target: string, purpose: Verificat
  */
 export async function createVerificationCode(target: string, purpose: VerificationPurpose): Promise<string> {
   const normalizedTarget = target.trim().toLowerCase();
+  const now = new Date();
   const code = generateNumericCode();
-  const expiresAt = new Date(Date.now() + VERIFICATION_CODE_EXPIRY_MS);
+  const expiresAt = new Date(now.getTime() + VERIFICATION_CODE_EXPIRY_MS);
+
+  if (typeof prisma.verificationCode.deleteMany === "function") {
+    await prisma.verificationCode
+      .deleteMany({
+        where: { expiresAt: { lte: now } },
+      })
+      .catch(() => undefined);
+  }
+
+  if (typeof prisma.verificationCode.updateMany === "function") {
+    await prisma.verificationCode.updateMany({
+      where: {
+        target: normalizedTarget,
+        purpose,
+        usedAt: null,
+      },
+      data: { usedAt: now },
+    });
+  }
 
   await prisma.verificationCode.create({
     data: {
@@ -77,13 +97,14 @@ export async function verifyVerificationCode(
     return { valid: false, error: "请输入 6 位有效验证码" };
   }
 
+  const now = new Date();
   const record = await prisma.verificationCode.findFirst({
     where: {
       target: normalizedTarget,
       purpose,
       code: normalizedCode,
       usedAt: null,
-      expiresAt: { gt: new Date() },
+      expiresAt: { gt: now },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -92,10 +113,17 @@ export async function verifyVerificationCode(
     return { valid: false, error: "验证码无效或已过期，请重新获取" };
   }
 
-  await prisma.verificationCode.update({
-    where: { id: record.id },
-    data: { usedAt: new Date() },
+  const claimed = await prisma.verificationCode.updateMany({
+    where: {
+      id: record.id,
+      usedAt: null,
+      expiresAt: { gt: now },
+    },
+    data: { usedAt: now },
   });
+  if (claimed.count !== 1) {
+    return { valid: false, error: "验证码无效或已过期，请重新获取" };
+  }
 
   return { valid: true };
 }

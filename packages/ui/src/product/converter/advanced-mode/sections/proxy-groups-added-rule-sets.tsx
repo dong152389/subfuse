@@ -24,7 +24,7 @@ import {
   parseRuleSetTargetValue,
   type CustomRoutingRuleSetItem,
 } from "@subfuse/core/rules/custom-routing-rule-sets";
-import { DEFAULT_RULE_PROVIDER_BASE_URL } from "@subfuse/core/rules/metadata";
+import { DEFAULT_RULE_PROVIDER_BASE_URL, RULE_PROVIDER_MIRRORS } from "@subfuse/core/rules/metadata";
 import { useProductApiAdapter } from "@subfuse/ui/product/api-adapter";
 import { resolveRuleSetUrl, useRuleSetOperation } from "./use-rule-set-resolution";
 import type { RuleSetMetadata } from "@subfuse/core/types/config";
@@ -47,12 +47,26 @@ type RuleSetDraft = {
   noResolve: boolean;
 };
 
-function formatRuleSetPathForDisplay(path: string): string {
+function formatRuleSetPathForDisplay(path: string, currentBaseUrl?: string): string {
   const normalized = normalizeRuleSetPathInput(path);
-  const metaCubeXPrefix = `${DEFAULT_RULE_PROVIDER_BASE_URL.replace(/\/+$/, "")}/`;
-  const displayPath = normalized.toLowerCase().startsWith(metaCubeXPrefix.toLowerCase())
-    ? normalized.slice(metaCubeXPrefix.length)
-    : normalized;
+  const candidates = new Set<string>();
+  for (const base of [
+    currentBaseUrl,
+    DEFAULT_RULE_PROVIDER_BASE_URL,
+    ...RULE_PROVIDER_MIRRORS.map((mirror) => mirror.baseUrl),
+  ]) {
+    const trimmed = typeof base === "string" ? base.trim().replace(/\/+$/, "") : "";
+    if (trimmed) candidates.add(`${trimmed}/`);
+  }
+
+  let displayPath = normalized;
+  const lowerNormalized = normalized.toLowerCase();
+  for (const prefix of candidates) {
+    if (lowerNormalized.startsWith(prefix.toLowerCase())) {
+      displayPath = normalized.slice(prefix.length);
+      break;
+    }
+  }
   if (/^(?:geosite|geoip)\/[^/?#\s]+\.mrs$/i.test(displayPath)) {
     return displayPath.slice(0, -".mrs".length);
   }
@@ -77,6 +91,7 @@ export function ProxyGroupsAddedRuleSets({
   const {
     enabledProxyGroups,
     hiddenProxyGroups,
+    ruleProviderBaseUrl,
     customRuleSets = [],
     builtinRuleEdits = {},
     customProxyGroups = [],
@@ -266,7 +281,8 @@ export function ProxyGroupsAddedRuleSets({
     operation((signal) => {
       const fail = (error: unknown) => { if (!signal.aborted) toast({ title: error instanceof Error ? error.message : "规则识别失败", variant: "warning" }); };
       try {
-        const url = /^https?:\/\//i.test(path) ? path : `${DEFAULT_RULE_PROVIDER_BASE_URL.replace(/\/+$/, "")}/${path}`;
+        const activeBaseUrl = (ruleProviderBaseUrl || DEFAULT_RULE_PROVIDER_BASE_URL).replace(/\/+$/, "");
+        const url = /^https?:\/\//i.test(path) ? path : `${activeBaseUrl}/${path}`;
         const result = resolveRuleSetUrl(url, api.rules, signal);
         const done = (metadata: RuleSetMetadata) => { if (!signal.aborted) commit({ behavior: metadata.behavior, format: metadata.format ?? "mrs" }); };
         if (result instanceof Promise) return result.then(done).catch(fail);
@@ -403,7 +419,7 @@ export function ProxyGroupsAddedRuleSets({
             );
           }
 
-          const displayPath = formatRuleSetPathForDisplay(item.path);
+          const displayPath = formatRuleSetPathForDisplay(item.path, ruleProviderBaseUrl);
 
           return (
             <div

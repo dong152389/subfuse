@@ -22,6 +22,7 @@ import {
   type CnRuleCandidateResponse,
   type GitTreeEntry,
   type GitTreeResponse,
+  type PersistedRuleIndexRecord,
   type RemoteRuleIndex,
   type RemoteRuleType,
   type RuleCatalogDiff,
@@ -333,11 +334,91 @@ export function normalizeRuleSearchType(value: string | null | undefined): RuleS
   return value && isRuleSearchType(value) ? value : "all";
 }
 
+function normalizePersistedRuleNames(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const normalized = normalizeRuleName(item);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+  }
+  return out;
+}
+
+function parsePersistedRuleIndex(raw: unknown): RemoteRuleIndex | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const geosite = normalizePersistedRuleNames(record.geosite);
+  const geoip = normalizePersistedRuleNames(record.geoip);
+  if (!geosite || !geoip || geosite.length + geoip.length === 0) return null;
+  if (
+    typeof record.fetchedAt !== "number" ||
+    !Number.isFinite(record.fetchedAt) ||
+    record.fetchedAt <= 0 ||
+    typeof record.expiresAt !== "number" ||
+    !Number.isFinite(record.expiresAt) ||
+    record.expiresAt <= 0
+  ) {
+    return null;
+  }
+  return {
+    geosite,
+    geoip,
+    fetchedAt: record.fetchedAt,
+    expiresAt: record.expiresAt,
+    source: "remote",
+  };
+}
+
 export function createRuleCatalogService(options: RuleCatalogServiceOptions = {}) {
   let cachedIndex: RemoteRuleIndex | null = null;
   let indexInflight: Promise<RemoteRuleIndex> | null = null;
+  let persistenceHydrated = false;
+  let persistenceInflight: Promise<RemoteRuleIndex | null> | null = null;
   const discoveryCache = new Map<string, CnRuleCandidateDiscovery>();
   const discoveryInflight = new Map<string, Promise<CnRuleCandidateDiscovery>>();
+
+  async function hydrateFromPersistence(): Promise<RemoteRuleIndex | null> {
+    if (cachedIndex || persistenceHydrated || !options.persistence) return cachedIndex;
+    if (persistenceInflight) return persistenceInflight;
+
+    persistenceInflight = (async () => {
+      try {
+        const raw = await options.persistence?.load();
+        const parsed = parsePersistedRuleIndex(raw);
+        if (parsed && !cachedIndex) {
+          cachedIndex = parsed;
+        }
+      } catch (error) {
+        options.logger?.warn?.("Failed to load persisted rule index", error);
+      } finally {
+        persistenceHydrated = true;
+      }
+      return cachedIndex;
+    })().finally(() => {
+      persistenceInflight = null;
+    });
+
+    return persistenceInflight;
+  }
+
+  async function persistRuleIndex(index: RemoteRuleIndex): Promise<void> {
+    if (!options.persistence) return;
+    const record: PersistedRuleIndexRecord = {
+      geosite: index.geosite,
+      geoip: index.geoip,
+      fetchedAt: index.fetchedAt,
+      expiresAt: index.expiresAt,
+    };
+    try {
+      await options.persistence.save(record);
+    } catch (error) {
+      options.logger?.warn?.("Failed to persist rule index cache", error);
+    }
+  }
 
   async function fetchRemoteRuleIndex(): Promise<RemoteRuleIndex> {
     const geoSha = await resolveGeoTreeSha(options);
@@ -363,8 +444,10 @@ export function createRuleCatalogService(options: RuleCatalogServiceOptions = {}
     if (indexInflight) return indexInflight;
 
     indexInflight = fetchRemoteRuleIndex()
-      .then((index) => {
+      .then(async (index) => {
         cachedIndex = index;
+        persistenceHydrated = true;
+        await persistRuleIndex(index);
         return withSource(index, "remote");
       })
       .finally(() => {
@@ -375,6 +458,7 @@ export function createRuleCatalogService(options: RuleCatalogServiceOptions = {}
   }
 
   async function getRemoteRuleIndex(params: { force?: boolean; allowStale?: boolean; now?: number } = {}) {
+    await hydrateFromPersistence();
     const now = params.now ?? getNow(options);
     if (!params.force && cachedIndex && isIndexFresh(cachedIndex, now)) return withSource(cachedIndex, "remote");
 
@@ -390,6 +474,7 @@ export function createRuleCatalogService(options: RuleCatalogServiceOptions = {}
   }
 
   async function refreshRuleIndex(params: { force?: boolean } = {}): Promise<RuleIndexRefreshResult> {
+    await hydrateFromPersistence();
     const now = getNow(options);
     if (!params.force && cachedIndex && isIndexFresh(cachedIndex, now)) {
       return { status: "skipped", index: withSource(cachedIndex, "remote"), diff: buildRuleCatalogDiff(cachedIndex) };

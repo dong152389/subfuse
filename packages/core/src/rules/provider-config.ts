@@ -33,3 +33,77 @@ export const RULE_PROVIDER_CONFIG = {
 export const DEFAULT_RULE_PROVIDER_BASE_URL = RULE_PROVIDER_CONFIG.baseUrl;
 export const RULE_CATEGORIES = RULE_PROVIDER_CONFIG.categories;
 export type RuleCategory = keyof typeof RULE_CATEGORIES;
+
+export interface RuleProviderMirror {
+  id: string;
+  label: string;
+  description: string;
+  baseUrl: string;
+}
+
+export const RULE_PROVIDER_MIRRORS: readonly RuleProviderMirror[] = [
+  {
+    id: "github-raw",
+    label: "GitHub 官方源",
+    description: "MetaCubeX 官方仓库直连（海外网络推荐）",
+    baseUrl: RULE_PROVIDER_CONFIG.baseUrl,
+  },
+  {
+    id: "jsdelivr-cdn",
+    label: "jsDelivr CDN",
+    description: "全球 CDN 加速（国内网络推荐）",
+    baseUrl: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo",
+  },
+  {
+    id: "jsdelivr-fastly",
+    label: "jsDelivr Fastly",
+    description: "Fastly 节点加速",
+    baseUrl: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo",
+  },
+  {
+    id: "jsdelivr-testingcf",
+    label: "jsDelivr Cloudflare",
+    description: "Cloudflare 节点加速",
+    baseUrl: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo",
+  },
+  {
+    id: "ghfast",
+    label: "ghfast.top 镜像",
+    description: "GitHub 反代镜像",
+    baseUrl: "https://ghfast.top/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo",
+  },
+  {
+    id: "gh-proxy",
+    label: "gh-proxy.com 镜像",
+    description: "GitHub 反代镜像",
+    baseUrl: "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo",
+  },
+];
+
+function stripTrailingSlashes(value: string): string {
+  return value.replace(/\/+$/, "");
+}
+
+export function isValidRuleProviderBaseUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeRuleProviderBaseUrl(value: string): string {
+  const trimmed = stripTrailingSlashes(value.trim());
+  return isValidRuleProviderBaseUrl(trimmed) ? trimmed : DEFAULT_RULE_PROVIDER_BASE_URL;
+}
+
+export function matchRuleProviderMirror(value: string): RuleProviderMirror | null {
+  const normalized = stripTrailingSlashes(value.trim()).toLowerCase();
+  if (!normalized) return null;
+  return (
+    RULE_PROVIDER_MIRRORS.find((mirror) => stripTrailingSlashes(mirror.baseUrl).toLowerCase() === normalized) ?? null
+  );
+}

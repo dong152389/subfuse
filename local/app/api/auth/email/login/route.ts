@@ -14,6 +14,7 @@ import {
   resetLocalRateLimit,
 } from "@local/lib/rate-limit";
 import { isValidEmail, USER_CREDENTIAL_MESSAGES } from "@local/lib/admin-credentials";
+import { isSetupRequired } from "@local/lib/auth";
 import { isEmailWhitelisted } from "@local/lib/email-service";
 import { prisma } from "@local/lib/prisma";
 import { verifyVerificationCode } from "@local/lib/verification-code";
@@ -37,6 +38,10 @@ export async function POST(request: Request) {
     if (!limit.allowed) {
       return localRateLimitResponse("登录尝试过于频繁，请稍后再试", limit.retryAfterSeconds);
     }
+  }
+
+  if (await isSetupRequired()) {
+    return apiError("系统尚未完成管理员初始化，请先通过初始化流程创建管理员账号", "FORBIDDEN", 403);
   }
 
   const parsedBody = await readJsonBody(request, LOCAL_JSON_BODY_LIMITS.small);
@@ -78,7 +83,7 @@ export async function POST(request: Request) {
   // Check if user already exists with this email
   let user = await prisma.localAdmin.findFirst({
     where: { email },
-    select: { id: true, username: true, email: true, isBanned: true, banReason: true },
+    select: { id: true, username: true, email: true, sessionVersion: true, isBanned: true, banReason: true },
   });
 
   if (user?.isBanned) {
@@ -117,7 +122,7 @@ export async function POST(request: Request) {
         emailVerifiedAt: new Date(),
         lastLoginAt: new Date(),
       },
-      select: { id: true, username: true, email: true, isBanned: true, banReason: true },
+      select: { id: true, username: true, email: true, sessionVersion: true, isBanned: true, banReason: true },
     });
   } else {
     await prisma.localAdmin.update({
@@ -134,9 +139,14 @@ export async function POST(request: Request) {
     user: { id: user.id, username: user.username },
   });
 
+  const sessionVersion = typeof user.sessionVersion === "number" ? user.sessionVersion : 0;
   response.cookies.set(
     SESSION_COOKIE,
-    await signSession({ adminId: user.id, username: user.username }),
+    await signSession({
+      adminId: user.id,
+      username: user.username,
+      ...(sessionVersion > 0 ? { sessionVersion } : {}),
+    }),
     sessionCookieOptions()
   );
 

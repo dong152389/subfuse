@@ -44,7 +44,14 @@ export async function POST(request: Request) {
   const turnstileError = await enforceTurnstileVerification(request, body);
   if (turnstileError) return turnstileError;
 
-  const selectFields = { id: true, username: true, passwordHash: true, isBanned: true, banReason: true } as const;
+  const selectFields = {
+    id: true,
+    username: true,
+    passwordHash: true,
+    sessionVersion: true,
+    isBanned: true,
+    banReason: true,
+  } as const;
   let admin = null;
   if (username) {
     if (username.includes("@")) {
@@ -73,7 +80,16 @@ export async function POST(request: Request) {
   resetLocalRateLimit("auth-login-username", usernameLimitKey);
 
   await prisma.localAdmin.update({ where: { id: admin.id }, data: { lastLoginAt: new Date() } });
+  const sessionVersion = typeof admin.sessionVersion === "number" ? admin.sessionVersion : 0;
   const response = NextResponse.json({ success: true, user: { id: admin.id, username: admin.username } });
-  response.cookies.set(SESSION_COOKIE, await signSession({ adminId: admin.id, username: admin.username }), sessionCookieOptions());
+  response.cookies.set(
+    SESSION_COOKIE,
+    await signSession({
+      adminId: admin.id,
+      username: admin.username,
+      ...(sessionVersion > 0 ? { sessionVersion } : {}),
+    }),
+    sessionCookieOptions()
+  );
   return response;
 }

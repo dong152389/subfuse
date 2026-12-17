@@ -63,6 +63,7 @@ export async function PATCH(
         return apiError(`密码长度至少需要 ${USER_PASSWORD_MIN_LENGTH} 个字符`, "BAD_REQUEST", 400);
       }
       data.passwordHash = await bcrypt.hash(newPassword, 12);
+      data.sessionVersion = { increment: 1 };
     }
 
     // Email update
@@ -91,7 +92,7 @@ export async function PATCH(
     if ("isBanned" in body) {
       const isBanned = getBooleanField(body, "isBanned");
       if (isBanned) {
-        if (firstAdmin && targetId === firstAdmin.id) {
+        if ((firstAdmin && targetId === firstAdmin.id) || (targetUser as { isAdmin?: boolean }).isAdmin === true) {
           return apiError("无法封禁系统主管理员账号", "BAD_REQUEST", 400);
         }
         if (targetId === admin.id) {
@@ -159,6 +160,7 @@ export async function PATCH(
         id: true,
         username: true,
         email: true,
+        isAdmin: true,
         isBanned: true,
         banReason: true,
         isVip: true,
@@ -170,7 +172,10 @@ export async function PATCH(
       },
     });
 
-    const isSysAdminUser = Boolean(firstAdmin && updated.id === firstAdmin.id);
+    const isSysAdminUser =
+      typeof (updated as { isAdmin?: boolean }).isAdmin === "boolean"
+        ? Boolean((updated as { isAdmin?: boolean }).isAdmin)
+        : Boolean(firstAdmin && updated.id === firstAdmin.id);
     const effectiveQuota = resolveUserQuota(updated, isSysAdminUser);
 
     return NextResponse.json({
@@ -221,10 +226,13 @@ export async function DELETE(
 
     const targetUser = await prisma.localAdmin.findUnique({
       where: { id: targetId },
-      select: { id: true, username: true },
+      select: { id: true, username: true, isAdmin: true },
     });
     if (!targetUser) {
       return apiError("用户不存在", "NOT_FOUND", 404);
+    }
+    if ((targetUser as { isAdmin?: boolean }).isAdmin === true) {
+      return apiError("无法删除系统主管理员账号", "BAD_REQUEST", 400);
     }
 
     await prisma.localAdmin.delete({

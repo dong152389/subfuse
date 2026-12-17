@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentAdmin } from "@local/lib/auth";
+import { getCurrentAdmin, isSetupRequired } from "@local/lib/auth";
 import {
   fetchGitHubUser,
   getGitHubOAuthConfig,
@@ -27,6 +27,18 @@ export async function GET(request: Request) {
       ? `${baseUrl}/dashboard/settings?error=${encodeURIComponent(errorMsg)}`
       : `${baseUrl}/login?error=${encodeURIComponent(errorMsg)}`;
     return NextResponse.redirect(targetUrl);
+  }
+
+  if (!statePayload) {
+    return NextResponse.redirect(
+      `${baseUrl}/login?error=${encodeURIComponent("GitHub 授权状态无效或已过期，请重新发起登录")}`
+    );
+  }
+
+  if (!isBindAction && (await isSetupRequired())) {
+    return NextResponse.redirect(
+      `${baseUrl}/login?error=${encodeURIComponent("系统尚未完成管理员初始化，请先通过初始化流程创建管理员账号")}`
+    );
   }
 
   try {
@@ -75,7 +87,7 @@ export async function GET(request: Request) {
     // Check if a user with this githubId already exists
     const existingUser = await prisma.localAdmin.findUnique({
       where: { githubId: ghUser.id },
-      select: { id: true, username: true, isBanned: true, banReason: true },
+      select: { id: true, username: true, sessionVersion: true, isBanned: true, banReason: true },
     });
 
     if (existingUser) {
@@ -96,10 +108,15 @@ export async function GET(request: Request) {
         },
       });
 
+      const sessionVersion = typeof existingUser.sessionVersion === "number" ? existingUser.sessionVersion : 0;
       const response = NextResponse.redirect(`${baseUrl}/dashboard`);
       response.cookies.set(
         SESSION_COOKIE,
-        await signSession({ adminId: existingUser.id, username: existingUser.username }),
+        await signSession({
+          adminId: existingUser.id,
+          username: existingUser.username,
+          ...(sessionVersion > 0 ? { sessionVersion } : {}),
+        }),
         sessionCookieOptions()
       );
       return response;
