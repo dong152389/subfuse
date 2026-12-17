@@ -145,6 +145,8 @@ describe("self-host update rollback lifecycle", () => {
       const compose = readFileSync(path.join(publicRoot, file), "utf8");
       expect(compose).toContain("LOCAL_SETUP_TOKEN: ${LOCAL_SETUP_TOKEN:-}");
       expect(compose).not.toContain("LOCAL_SETUP_TOKEN: ${LOCAL_SETUP_TOKEN:?");
+      expect(compose).toContain("GITHUB_TOKEN: ${GITHUB_TOKEN:-}");
+      expect(compose).not.toContain("GITHUB_TOKEN: ${GITHUB_TOKEN:?");
     }
   });
 
