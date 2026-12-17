@@ -36,6 +36,7 @@ export async function GET() {
           email: admin.email || null,
           githubId: admin.githubId || null,
           githubUsername: admin.githubUsername || null,
+          hasPassword: Boolean(admin.hasPassword),
           avatarUrl: admin.avatarUrl || null,
           trustLevel: isAdmin ? 4 : isVipActive ? 3 : 1,
           aiAssistantEnabled: false,

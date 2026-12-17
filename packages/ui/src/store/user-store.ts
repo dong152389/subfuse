@@ -19,6 +19,7 @@ export interface User {
   email?: string | null;
   githubId?: string | null;
   githubUsername?: string | null;
+  hasPassword?: boolean;
   avatarUrl: string | null;
   trustLevel: number;
   aiAssistantEnabled: boolean;

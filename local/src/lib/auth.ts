@@ -8,6 +8,7 @@ export type CurrentAdmin = {
   emailVerifiedAt?: Date | null;
   githubId?: string | null;
   githubUsername?: string | null;
+  hasPassword?: boolean;
   avatarUrl?: string | null;
   isAdmin?: boolean;
   sessionVersion?: number;
@@ -30,6 +31,7 @@ export async function getCurrentAdmin(): Promise<CurrentAdmin | null> {
     select: {
       id: true,
       username: true,
+      passwordHash: true,
       email: true,
       emailVerifiedAt: true,
       githubId: true,
@@ -52,7 +54,11 @@ export async function getCurrentAdmin(): Promise<CurrentAdmin | null> {
   const expectedSessionVersion = typeof admin.sessionVersion === "number" ? admin.sessionVersion : 0;
   const tokenSessionVersion = typeof session.sessionVersion === "number" ? session.sessionVersion : 0;
   if (expectedSessionVersion !== tokenSessionVersion) return null;
-  return admin;
+  const { passwordHash, ...rest } = admin;
+  return {
+    ...rest,
+    hasPassword: Boolean(passwordHash),
+  };
 }
 
 export async function isSetupRequired(): Promise<boolean> {

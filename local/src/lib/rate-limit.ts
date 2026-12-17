@@ -14,6 +14,7 @@ export type LocalRateLimitResult = {
 const buckets = new Map<string, RateLimitBucket>();
 const MAX_BUCKETS = 10_000;
 let nextCleanupAt = 0;
+let warnedUntrustedProxyHeaders = false;
 
 function cleanupExpiredBuckets(now: number, force = false): void {
   if (!force && (buckets.size < 1024 || now < nextCleanupAt)) return;
@@ -76,7 +77,20 @@ export function getTrustedClientRateLimitKey(request: Request): string | null {
   if (typeof runtimeIp === "string" && runtimeIp.trim()) {
     return hashLocalRateLimitKey(runtimeIp.trim());
   }
-  if (process.env.TRUST_PROXY_HEADERS !== "true") return null;
+  if (process.env.TRUST_PROXY_HEADERS !== "true") {
+    const hasProxyHeader = Boolean(
+      request.headers.get("cf-connecting-ip") ||
+        request.headers.get("x-real-ip") ||
+        request.headers.get("x-forwarded-for")
+    );
+    if (hasProxyHeader && !warnedUntrustedProxyHeaders) {
+      warnedUntrustedProxyHeaders = true;
+      console.warn(
+        "[local-rate-limit] Incoming proxy client IP headers were ignored because TRUST_PROXY_HEADERS is not set to 'true'. Client IP rate limits are inactive until configured behind a trusted reverse proxy."
+      );
+    }
+    return null;
+  }
 
   const forwarded = request.headers.get("cf-connecting-ip")
     || request.headers.get("x-real-ip")
@@ -100,5 +114,6 @@ export function clearLocalRateLimitsForTests(): void {
   if (process.env.NODE_ENV === "test") {
     buckets.clear();
     nextCleanupAt = 0;
+    warnedUntrustedProxyHeaders = false;
   }
 }

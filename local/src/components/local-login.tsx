@@ -31,6 +31,7 @@ type ProvidersState = {
   emailWhitelistSuffixes?: string[];
   turnstileEnabled?: boolean;
   turnstileSiteKey?: string;
+  registrationEnabled?: boolean;
   loaded?: boolean;
 };
 
@@ -116,14 +117,20 @@ export function LocalLogin() {
       .then((res) => readJson<ProvidersState>(res))
       .then((data) => {
         if (!cancelled && data) {
+          const registrationEnabled =
+            typeof data.registrationEnabled === "boolean" ? data.registrationEnabled : true;
           setProviders({
             emailEnabled: Boolean(data.emailEnabled),
             githubEnabled: Boolean(data.githubEnabled),
             emailWhitelistSuffixes: Array.isArray(data.emailWhitelistSuffixes) ? data.emailWhitelistSuffixes : [],
             turnstileEnabled: Boolean(data.turnstileEnabled),
             turnstileSiteKey: typeof data.turnstileSiteKey === "string" ? data.turnstileSiteKey : "",
+            registrationEnabled,
             loaded: true,
           });
+          if (!registrationEnabled) {
+            setIsRegister(false);
+          }
         }
       })
       .catch(() => {
@@ -134,6 +141,7 @@ export function LocalLogin() {
             emailWhitelistSuffixes: [],
             turnstileEnabled: false,
             turnstileSiteKey: "",
+            registrationEnabled: true,
             loaded: true,
           });
         }
@@ -154,10 +162,15 @@ export function LocalLogin() {
   }, [regCountdown]);
 
   const setupRequired = auth?.setupRequired === true;
+  const registrationClosed = Boolean(providers.loaded && providers.registrationEnabled === false);
   const turnstileRequired = Boolean(!setupRequired && providers.turnstileEnabled && providers.turnstileSiteKey);
 
   const handleSendRegCode = async () => {
     setError("");
+    if (registrationClosed) {
+      setError("管理员已关闭开放注册，请联系管理员创建账号");
+      return;
+    }
     if (providers.loaded && !providers.emailEnabled) {
       setError("系统尚未配置 SMTP 邮件服务，请管理员登录后前往「管理员配置」完成设置");
       return;
@@ -226,6 +239,10 @@ export function LocalLogin() {
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError("");
+    if (isRegister && registrationClosed) {
+      setError("管理员已关闭开放注册，请联系管理员创建账号");
+      return;
+    }
     const credentialError = setupRequired
       ? getLocalAdminSetupCredentialError({ username, password, passwordConfirm })
       : isRegister
@@ -332,6 +349,8 @@ export function LocalLogin() {
               "登录以使用订阅管理功能"
             ) : activeTab === "reset_password" ? (
               "验证已绑定的邮箱以设置新密码"
+            ) : registrationClosed && !isRegister ? (
+              "管理员已关闭开放注册，请使用已有账号登录"
             ) : (
               <>
                 {isRegister ? "已有账号？" : "没有账号？"}
@@ -388,6 +407,7 @@ export function LocalLogin() {
                     turnstileEnabled={Boolean(providers.turnstileEnabled)}
                     turnstileSiteKey={providers.turnstileSiteKey || ""}
                     isRegister={isRegister}
+                    registrationEnabled={!registrationClosed}
                     onSuccess={() => {
                       window.location.href = getPostLoginHref();
                     }}

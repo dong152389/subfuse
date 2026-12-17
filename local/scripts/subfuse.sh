@@ -104,20 +104,21 @@ download_to_temp() {
   esac
 }
 
+has_working_python3() {
+  command -v python3 >/dev/null 2>&1 && python3 -c 'import sys' >/dev/null 2>&1
+}
+
 json_get() {
   local key="$1"
   local file="$2"
   if [ ! -s "$file" ]; then return 0; fi
-  if command -v python3 >/dev/null 2>&1; then
-    python3 - "$key" "$file" <<'PY'
-import json
-import sys
-key, path = sys.argv[1], sys.argv[2]
-with open(path, "r", encoding="utf-8") as handle:
-    data = json.load(handle)
-value = data.get(key, "")
-print("" if value is None else str(value))
-PY
+  if has_working_python3; then
+    python3 -c 'import json,sys; data=json.load(sys.stdin); value=data.get(sys.argv[1],""); print("" if value is None else str(value))' "$key" < "$file"
+    return 0
+  fi
+  if command -v node >/dev/null 2>&1; then
+    node -e 'const fs=require("node:fs");const data=JSON.parse(fs.readFileSync(0,"utf8"));const value=data[process.argv[1]];process.stdout.write(value===undefined||value===null?"":String(value));' "$key" < "$file"
+    printf '\n'
     return 0
   fi
   sed -n "s/.*\"$key\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$file" | head -n 1

@@ -84,6 +84,10 @@ vi.mock("@local/components/user-email-bind-card", () => ({
   UserEmailBindCard: () => React.createElement("div", null, "UserEmailBindCard"),
 }));
 
+vi.mock("@local/components/user-password-card", () => ({
+  UserPasswordCard: () => React.createElement("div", null, "UserPasswordCard"),
+}));
+
 vi.mock("@local/components/smtp-settings-card", () => ({
   SmtpSettingsCard: () => React.createElement("div", null, "SmtpSettingsCard"),
 }));

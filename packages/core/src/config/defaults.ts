@@ -1,5 +1,5 @@
 import { DEFAULT_DNS_CONFIG, formatDnsConfigYaml } from "@subfuse/core/generator/dns";
-import { DEFAULT_RULE_PROVIDER_BASE_URL } from "@subfuse/core/rules/metadata";
+import { buildGeoxUrlConfig, DEFAULT_RULE_PROVIDER_BASE_URL } from "@subfuse/core/rules/metadata";
 import { TEMPLATES } from "@subfuse/core/templates";
 import { SUBFUSE_TEMPLATE_CONFIG_SCHEMA } from "@subfuse/core/templates/config-template";
 import type { ClashConfig, TemplateType, UserConfig } from "@subfuse/core/types/config";
@@ -43,6 +43,7 @@ export function buildDefaultUserConfig(template: TemplateType): UserConfig {
 export function buildDefaultBaseConfigPatch(options: {
   mixedPort?: number;
   allowLan?: boolean;
+  ruleProviderBaseUrl?: string;
 } = {}): ClashConfig {
   return {
     "mixed-port": options.mixedPort ?? DEFAULT_SUBFUSE_CONFIG.mixedPort,
@@ -70,12 +71,7 @@ export function buildDefaultBaseConfigPatch(options: {
     "geo-auto-update": true,
     "geodata-loader": "standard",
     "geo-update-interval": 24,
-    "geox-url": {
-      geoip: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat",
-      geosite: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat",
-      mmdb: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb",
-      asn: "https://github.com/xishang0128/geoip/releases/download/latest/GeoLite2-ASN.mmdb",
-    },
+    "geox-url": buildGeoxUrlConfig(options.ruleProviderBaseUrl),
   };
 }
 
@@ -137,4 +133,10 @@ sniffer:
   sniff:
     TLS: {ports: [443, 8443]}
     HTTP: {ports: [80, 8080-8880], override-destination: true}
-    QUIC: {ports: [443, 8443]}`;
+    QUIC: {ports: [443, 8443]}
+
+# GeoData 数据库配置（未手动指定 geox-url 时自动跟随规则集加速源）
+geodata-mode: true
+geo-auto-update: true
+geodata-loader: standard
+geo-update-interval: 24`;

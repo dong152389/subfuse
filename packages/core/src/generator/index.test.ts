@@ -651,4 +651,48 @@ describe("generateClashConfig", () => {
     expect(yaml).toContain("proxy-groups:");
     expect(yaml).toContain("rules:");
   });
+
+  it("links geox-url to ruleProviderBaseUrl while preserving user geox-url overrides", () => {
+    const cdnMirror = "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo";
+
+    const defaulted = generateClashConfig({
+      nodes: [ssNode()],
+      userConfig: {
+        ruleProviderBaseUrl: cdnMirror,
+      },
+    });
+    expect(defaulted["geox-url"]).toEqual({
+      geoip: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat",
+      geosite: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat",
+      mmdb: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb",
+      asn: "https://github.com/xishang0128/geoip/releases/download/latest/GeoLite2-ASN.mmdb",
+    });
+
+    const linkedFromYaml = generateClashConfig({
+      nodes: [ssNode()],
+      userConfig: {
+        ruleProviderBaseUrl: cdnMirror,
+        dnsYaml: "mixed-port: 7897\ngeodata-mode: true",
+      },
+    });
+    expect(linkedFromYaml["geox-url"]?.geosite).toBe(
+      "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat"
+    );
+
+    const customOverride = generateClashConfig({
+      nodes: [ssNode()],
+      userConfig: {
+        ruleProviderBaseUrl: cdnMirror,
+        dnsYaml: [
+          "mixed-port: 7897",
+          "geodata-mode: true",
+          "geox-url:",
+          "  geosite: https://custom.example.com/geosite.dat",
+        ].join("\n"),
+      },
+    });
+    expect(customOverride["geox-url"]).toEqual({
+      geosite: "https://custom.example.com/geosite.dat",
+    });
+  });
 });

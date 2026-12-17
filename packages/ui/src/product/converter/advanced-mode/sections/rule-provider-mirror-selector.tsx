@@ -111,39 +111,44 @@ export function RuleProviderMirrorSelector({
   }
 
   return (
-    <div className="flex min-w-0 items-center gap-1.5">
-      <Select value={selectedMirrorId} onValueChange={handleMirrorSelect}>
-        <SelectTrigger
-          aria-label="规则集镜像源"
-          className="h-9 w-[148px] shrink-0 rounded-md border-ink/10 bg-ink/5 px-2.5 text-xs text-fg-80"
-        >
-          <SelectValue placeholder="选择镜像源" />
-        </SelectTrigger>
-        <SelectContent>
-          {RULE_PROVIDER_MIRRORS.map((mirror) => (
-            <SelectItem key={mirror.id} value={mirror.id} className="text-xs">
-              <span>{mirror.label}</span>
+    <div className="space-y-1">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <Select value={selectedMirrorId} onValueChange={handleMirrorSelect}>
+          <SelectTrigger
+            aria-label="规则集镜像源"
+            className="h-9 w-[148px] shrink-0 rounded-md border-ink/10 bg-ink/5 px-2.5 text-xs text-fg-80"
+          >
+            <SelectValue placeholder="选择镜像源" />
+          </SelectTrigger>
+          <SelectContent>
+            {RULE_PROVIDER_MIRRORS.map((mirror) => (
+              <SelectItem key={mirror.id} value={mirror.id} className="text-xs">
+                <span>{mirror.label}</span>
+              </SelectItem>
+            ))}
+            <SelectItem value={CUSTOM_MIRROR_OPTION} className="text-xs">
+              <span>自定义 URL</span>
             </SelectItem>
-          ))}
-          <SelectItem value={CUSTOM_MIRROR_OPTION} className="text-xs">
-            <span>自定义 URL</span>
-          </SelectItem>
-        </SelectContent>
-      </Select>
-      <div
-        className="min-w-0 flex-1 rounded-md border border-ink/10 bg-ink/5 px-3 py-2 font-mono text-xs text-fg-65"
-        title={value}
-      >
-        <span className="block truncate">{value}</span>
+          </SelectContent>
+        </Select>
+        <div
+          className="min-w-0 flex-1 rounded-md border border-ink/10 bg-ink/5 px-3 py-2 font-mono text-xs text-fg-65"
+          title={value}
+        >
+          <span className="block truncate">{value}</span>
+        </div>
+        <IconButton
+          label="编辑自定义规则集 URL"
+          variant="outline"
+          className="h-9 w-9 shrink-0 rounded-md border-ink/10 bg-ink/5 text-fg-60 hover:bg-ink/10 hover:text-fg-85"
+          onClick={handleStartEditing}
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </IconButton>
       </div>
-      <IconButton
-        label="编辑自定义规则集 URL"
-        variant="outline"
-        className="h-9 w-9 shrink-0 rounded-md border-ink/10 bg-ink/5 text-fg-60 hover:bg-ink/10 hover:text-fg-85"
-        onClick={handleStartEditing}
-      >
-        <Pencil className="h-3.5 w-3.5" />
-      </IconButton>
+      <p className="text-[11px] text-fg-45">
+        切换镜像源将同步联动规则集与未手动指定 geox-url 的 GeoIP / GeoSite 下载地址
+      </p>
     </div>
   );
 }

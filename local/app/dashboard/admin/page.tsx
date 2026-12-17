@@ -10,6 +10,8 @@ import { useUserStore } from "@subfuse/ui/store/user-store";
 import { SmtpSettingsCard } from "@local/components/smtp-settings-card";
 import { GitHubOAuthSettingsCard } from "@local/components/github-oauth-settings-card";
 import { TurnstileSettingsCard } from "@local/components/turnstile-settings-card";
+import { RegistrationSettingsCard } from "@local/components/registration-settings-card";
+import { AdminSystemOverviewCard } from "@local/components/admin-system-overview-card";
 
 export default function AdminSettingsPage() {
   const { user, isLoading, fetchUser } = useUserStore();
@@ -76,10 +78,13 @@ export default function AdminSettingsPage() {
     <div className="space-y-6">
       <div>
         <h2 className="text-xl font-bold tracking-tight">管理员配置</h2>
-        <p className="text-sm text-fg-50 mt-0.5">配置系统级 SMTP 邮件发信服务、GitHub OAuth 授权登录与 Cloudflare Turnstile 人机验证</p>
+        <p className="text-sm text-fg-50 mt-0.5">查看系统运行健康状态，并配置开放注册、SMTP 邮件、GitHub OAuth 与 Turnstile 人机验证</p>
       </div>
 
+      <AdminSystemOverviewCard />
+
       <div className="grid gap-4 lg:grid-cols-2">
+        <RegistrationSettingsCard />
         <SmtpSettingsCard />
         <GitHubOAuthSettingsCard />
         <TurnstileSettingsCard />

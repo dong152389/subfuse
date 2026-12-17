@@ -107,3 +107,80 @@ export function matchRuleProviderMirror(value: string): RuleProviderMirror | nul
     RULE_PROVIDER_MIRRORS.find((mirror) => stripTrailingSlashes(mirror.baseUrl).toLowerCase() === normalized) ?? null
   );
 }
+
+export interface GeoxUrlConfig {
+  geoip: string;
+  geosite: string;
+  mmdb: string;
+  asn: string;
+  [key: string]: unknown;
+}
+
+const OFFICIAL_GEOIP_URL = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat";
+const OFFICIAL_GEOSITE_URL = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat";
+const OFFICIAL_MMDB_URL = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb";
+export const DEFAULT_GEOIP_ASN_URL =
+  "https://github.com/xishang0128/geoip/releases/download/latest/GeoLite2-ASN.mmdb";
+
+function buildJsdelivrGeoxUrlConfig(host: string): GeoxUrlConfig {
+  return {
+    geoip: `https://${host}/gh/MetaCubeX/meta-rules-dat@release/geoip.dat`,
+    geosite: `https://${host}/gh/MetaCubeX/meta-rules-dat@release/geosite.dat`,
+    mmdb: `https://${host}/gh/MetaCubeX/meta-rules-dat@release/country.mmdb`,
+    asn: DEFAULT_GEOIP_ASN_URL,
+  };
+}
+
+function buildGithubProxyGeoxUrlConfig(proxyOrigin: string): GeoxUrlConfig {
+  const prefix = stripTrailingSlashes(proxyOrigin);
+  return {
+    geoip: `${prefix}/${OFFICIAL_GEOIP_URL}`,
+    geosite: `${prefix}/${OFFICIAL_GEOSITE_URL}`,
+    mmdb: `${prefix}/${OFFICIAL_MMDB_URL}`,
+    asn: `${prefix}/${DEFAULT_GEOIP_ASN_URL}`,
+  };
+}
+
+export function buildGeoxUrlConfig(ruleProviderBaseUrl?: string): GeoxUrlConfig {
+  const trimmed = typeof ruleProviderBaseUrl === "string" ? ruleProviderBaseUrl.trim() : "";
+  const mirror = trimmed ? matchRuleProviderMirror(trimmed) : null;
+
+  switch (mirror?.id) {
+    case "github-raw":
+      return {
+        geoip: OFFICIAL_GEOIP_URL,
+        geosite: OFFICIAL_GEOSITE_URL,
+        mmdb: OFFICIAL_MMDB_URL,
+        asn: DEFAULT_GEOIP_ASN_URL,
+      };
+    case "jsdelivr-cdn":
+      return buildJsdelivrGeoxUrlConfig("cdn.jsdelivr.net");
+    case "jsdelivr-fastly":
+      return buildJsdelivrGeoxUrlConfig("fastly.jsdelivr.net");
+    case "jsdelivr-testingcf":
+      return buildJsdelivrGeoxUrlConfig("testingcf.jsdelivr.net");
+    case "ghfast":
+      return buildGithubProxyGeoxUrlConfig("https://ghfast.top");
+    case "gh-proxy":
+      return buildGithubProxyGeoxUrlConfig("https://gh-proxy.com");
+    default:
+      break;
+  }
+
+  if (trimmed) {
+    try {
+      const hostname = new URL(trimmed).hostname.toLowerCase();
+      if (
+        hostname === "cdn.jsdelivr.net" ||
+        hostname === "fastly.jsdelivr.net" ||
+        hostname === "testingcf.jsdelivr.net"
+      ) {
+        return buildJsdelivrGeoxUrlConfig(hostname);
+      }
+    } catch {
+      // Fall back to default mirror below.
+    }
+  }
+
+  return buildJsdelivrGeoxUrlConfig("testingcf.jsdelivr.net");
+}

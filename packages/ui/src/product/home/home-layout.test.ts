@@ -99,6 +99,10 @@ vi.mock("@subfuse/ui/product/preview/visual-graph", () => ({
   VisualGraph: () => React.createElement("div", null, "visual-graph"),
 }));
 
+vi.mock("@subfuse/ui/product/preview/rule-simulator", () => ({
+  RuleSimulator: () => React.createElement("div", null, "rule-simulator"),
+}));
+
 vi.mock("@subfuse/ui/product/preview/diff-highlight", () => ({
   YamlHighlight: (props: any) => {
     mocks.yamlHighlight = props;
@@ -200,6 +204,8 @@ describe("HomeLayout", () => {
     expect(html).toContain("quick-mode");
     expect(html).toContain("advanced-mode");
     expect(html).toContain("visual-graph");
+    expect(html).toContain("rule-simulator");
+    expect(html).toContain("规则调试");
     expect(html).toContain("# 请先添加订阅或节点");
     expect(html).toContain("AI 助手施工中");
     expect(html).toContain("notice-slot");

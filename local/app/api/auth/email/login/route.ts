@@ -17,6 +17,7 @@ import { isValidEmail, USER_CREDENTIAL_MESSAGES } from "@local/lib/admin-credent
 import { isSetupRequired } from "@local/lib/auth";
 import { isEmailWhitelisted } from "@local/lib/email-service";
 import { prisma } from "@local/lib/prisma";
+import { isPublicRegistrationAllowed, REGISTRATION_CLOSED_MESSAGE } from "@local/lib/registration-settings";
 import { verifyVerificationCode } from "@local/lib/verification-code";
 import { SESSION_COOKIE, sessionCookieOptions, signSession } from "@local/lib/session";
 import { enforceTurnstileVerification } from "@local/lib/turnstile";
@@ -92,6 +93,9 @@ export async function POST(request: Request) {
   }
 
   if (!user) {
+    if (!(await isPublicRegistrationAllowed())) {
+      return apiError(REGISTRATION_CLOSED_MESSAGE, "FORBIDDEN", 403);
+    }
     // Check email whitelist before auto-creating new user
     const whitelist = await isEmailWhitelisted(email);
     if (!whitelist.allowed) {

@@ -24,6 +24,7 @@ export function LocalEmailLogin({
   turnstileEnabled = false,
   turnstileSiteKey = "",
   isRegister = false,
+  registrationEnabled = true,
   onSuccess,
   onSwitchToPassword,
 }: {
@@ -34,6 +35,7 @@ export function LocalEmailLogin({
   turnstileEnabled?: boolean;
   turnstileSiteKey?: string;
   isRegister?: boolean;
+  registrationEnabled?: boolean;
   onSuccess: () => void;
   onSwitchToPassword: () => void;
 }) {
@@ -225,8 +227,12 @@ export function LocalEmailLogin({
       <FormField
         label="邮箱地址"
         description={
-          mode === "code_login" && emailWhitelistSuffixes && emailWhitelistSuffixes.length > 0
-            ? `新用户注册仅支持后缀：${emailWhitelistSuffixes.join("、")}`
+          mode === "code_login"
+            ? !registrationEnabled
+              ? "管理员已关闭开放注册，仅支持已绑定邮箱的现有账号登录"
+              : emailWhitelistSuffixes && emailWhitelistSuffixes.length > 0
+              ? `新用户注册仅支持后缀：${emailWhitelistSuffixes.join("、")}`
+              : undefined
             : undefined
         }
       >
@@ -340,6 +346,8 @@ export function LocalEmailLogin({
         {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
         {mode === "reset_password"
           ? "确认重置密码"
+          : !registrationEnabled
+          ? "验证码登录"
           : isRegister
           ? "验证码注册并登录"
           : "验证码登录 / 注册"}

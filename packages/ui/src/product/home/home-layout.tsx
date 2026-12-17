@@ -20,6 +20,7 @@ import { AdvancedMode } from "@subfuse/ui/product/converter/advanced-mode";
 import { UnsavedPrompt } from "@subfuse/ui/product/home/unsaved-prompt";
 import { VisualGraph } from "@subfuse/ui/product/preview/visual-graph";
 import { YamlHighlight } from "@subfuse/ui/product/preview/diff-highlight";
+import { RuleSimulator } from "@subfuse/ui/product/preview/rule-simulator";
 import { SubscriptionLinkDialog } from "@subfuse/ui/product/home/subscription-link-dialog";
 import { artisticTabsIconClassName, artisticTabsListClassName, artisticTabsTriggerClassName } from "@subfuse/ui/components/ui/artistic-nav";
 import { useProductInteractionAdapter, type ProductMode } from "@subfuse/ui/product/interactions";
@@ -265,6 +266,9 @@ export function HomeLayout({
                     <TabsTrigger value="visual" className="text-xs px-3 h-6">
                       可视化
                     </TabsTrigger>
+                    <TabsTrigger value="simulator" className="text-xs px-3 h-6">
+                      规则调试
+                    </TabsTrigger>
                   </TabsList>
                 </div>
               </CardHeader>
@@ -314,6 +318,11 @@ export function HomeLayout({
                 <TabsContent value="visual" className="mt-0 data-[state=inactive]:hidden lg:absolute lg:inset-0">
                   <div className="h-[clamp(420px,70vh,820px)] lg:h-full rounded-xl bg-ink/5 border border-ink/10 overflow-hidden">
                     <VisualGraph />
+                  </div>
+                </TabsContent>
+                <TabsContent value="simulator" className="mt-0 data-[state=inactive]:hidden lg:absolute lg:inset-0">
+                  <div className="h-[clamp(420px,70vh,820px)] lg:h-full rounded-xl bg-ink/5 border border-ink/10 overflow-y-auto custom-scrollbar">
+                    <RuleSimulator />
                   </div>
                 </TabsContent>
               </CardContent>

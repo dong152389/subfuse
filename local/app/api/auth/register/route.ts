@@ -8,6 +8,7 @@ import {
 import { isSetupRequired } from "@local/lib/auth";
 import { apiError, getStringField, jsonBodyError, LOCAL_JSON_BODY_LIMITS, readJsonBody } from "@local/lib/http";
 import { prisma } from "@local/lib/prisma";
+import { isPublicRegistrationAllowed, REGISTRATION_CLOSED_MESSAGE } from "@local/lib/registration-settings";
 import { sessionCookieOptions, signSession, SESSION_COOKIE } from "@local/lib/session";
 import {
   consumeLocalRateLimit,
@@ -36,6 +37,10 @@ export async function POST(request: Request) {
 
   if (await isSetupRequired()) {
     return apiError("系统尚未完成管理员初始化，请先通过初始化流程创建管理员账号", "FORBIDDEN", 403);
+  }
+
+  if (!(await isPublicRegistrationAllowed())) {
+    return apiError(REGISTRATION_CLOSED_MESSAGE, "FORBIDDEN", 403);
   }
 
   const parsedBody = await readJsonBody(request, LOCAL_JSON_BODY_LIMITS.small);

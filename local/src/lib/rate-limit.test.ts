@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearLocalRateLimitsForTests,
   consumeLocalRateLimit,
@@ -59,5 +59,30 @@ describe("local rate limits", () => {
 
     expect(consumeLocalRateLimit("bounded", "0", { limit: 1, windowMs: 60_000, now: 1_001 }).allowed).toBe(true);
     expect(consumeLocalRateLimit("bounded", "9999", { limit: 1, windowMs: 60_000, now: 1_001 }).allowed).toBe(false);
+  });
+
+  it("logs a one-time warning when proxy headers arrive while TRUST_PROXY_HEADERS is disabled", () => {
+    const original = process.env.TRUST_PROXY_HEADERS;
+    delete process.env.TRUST_PROXY_HEADERS;
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    try {
+      const req = new Request("https://local.test", {
+        headers: { "x-forwarded-for": "198.51.100.5" },
+      });
+      expect(getTrustedClientRateLimitKey(req)).toBeNull();
+      expect(getTrustedClientRateLimitKey(req)).toBeNull();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("TRUST_PROXY_HEADERS"));
+
+      warnSpy.mockClear();
+      process.env.TRUST_PROXY_HEADERS = "true";
+      expect(getTrustedClientRateLimitKey(req)).toBe(hashLocalRateLimitKey("198.51.100.5"));
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+      if (original === undefined) delete process.env.TRUST_PROXY_HEADERS;
+      else process.env.TRUST_PROXY_HEADERS = original;
+    }
   });
 });

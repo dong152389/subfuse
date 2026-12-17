@@ -9,6 +9,7 @@ import { SwitchField } from "@subfuse/ui/components/ui/switch-field";
 import { useUserStore } from "@subfuse/ui/store/user-store";
 import { UserEmailBindCard } from "@local/components/user-email-bind-card";
 import { UserGitHubBindCard } from "@local/components/user-github-bind-card";
+import { UserPasswordCard } from "@local/components/user-password-card";
 
 export default function SettingsPage() {
   const { user, fetchUser, logout } = useUserStore();
@@ -170,6 +171,17 @@ export default function SettingsPage() {
             currentGithubUsername={user.githubUsername}
             currentGithubId={user.githubId}
             onUpdated={() => {
+              void fetchUser();
+            }}
+          />
+        )}
+
+        {/* User Password Card */}
+        {user && (
+          <UserPasswordCard
+            hasPassword={user.hasPassword}
+            isAdmin={Boolean(user.isAdmin)}
+            onPasswordUpdated={() => {
               void fetchUser();
             }}
           />

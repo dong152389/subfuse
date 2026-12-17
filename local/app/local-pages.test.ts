@@ -107,6 +107,18 @@ vi.mock("@local/components/turnstile-settings-card", () => ({
   TurnstileSettingsCard: () => React.createElement("section", null, "TurnstileSettingsCard"),
 }));
 
+vi.mock("@local/components/registration-settings-card", () => ({
+  RegistrationSettingsCard: () => React.createElement("section", null, "RegistrationSettingsCard"),
+}));
+
+vi.mock("@local/components/admin-system-overview-card", () => ({
+  AdminSystemOverviewCard: () => React.createElement("section", null, "AdminSystemOverviewCard"),
+}));
+
+vi.mock("@local/components/user-password-card", () => ({
+  UserPasswordCard: () => React.createElement("section", null, "UserPasswordCard"),
+}));
+
 vi.mock("@local/components/admin-user-management", () => ({
   AdminUserManagement: () => React.createElement("section", null, "AdminUserManagement"),
 }));
@@ -325,6 +337,8 @@ describe("local app pages and adapters", () => {
     };
     html = renderToStaticMarkup(React.createElement(AdminSettingsPage));
     expect(html).toContain("管理员配置");
+    expect(html).toContain("AdminSystemOverviewCard");
+    expect(html).toContain("RegistrationSettingsCard");
     expect(html).toContain("SmtpSettingsCard");
     expect(html).toContain("GitHubOAuthSettingsCard");
     expect(html).toContain("TurnstileSettingsCard");

@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { loadMihomoYaml } from "../config/yaml-schema";
 import { DEFAULT_DNS_CONFIG, formatDnsConfigYaml } from "../generator/dns";
 import {
+  DEFAULT_GEOIP_ASN_URL,
   DEFAULT_RULE_PROVIDER_BASE_URL,
   RULE_PROVIDER_MIRRORS,
+  buildGeoxUrlConfig,
   isValidRuleProviderBaseUrl,
   matchRuleProviderMirror,
   normalizeRuleProviderBaseUrl,
@@ -98,6 +100,8 @@ describe("default config builders", () => {
     expect(DEFAULT_BASE_CONFIG_YAML).toContain(`allow-lan: ${DEFAULT_SUBFUSE_CONFIG.allowLan}`);
     expect(DEFAULT_BASE_CONFIG_YAML).toContain("sniffer:");
     expect(DEFAULT_BASE_CONFIG_YAML).toContain("QUIC: {ports: [443, 8443]}");
+    expect(DEFAULT_BASE_CONFIG_YAML).toContain("geodata-mode: true");
+    expect(DEFAULT_BASE_CONFIG_YAML).not.toContain("geox-url:");
 
     const parsed = loadMihomoYaml(DEFAULT_BASE_CONFIG_YAML) as { dns?: unknown };
     expect(parsed.dns).toEqual(DEFAULT_DNS_CONFIG);
@@ -133,5 +137,28 @@ describe("default config builders", () => {
     expect(normalizeRuleProviderBaseUrl(" https://rules.example.com/geo/// ")).toBe("https://rules.example.com/geo");
     expect(normalizeRuleProviderBaseUrl("ftp://invalid.example.com")).toBe(DEFAULT_RULE_PROVIDER_BASE_URL);
     expect(isValidRuleProviderBaseUrl("https://user:pass@example.com/geo")).toBe(false);
+
+    expect(buildGeoxUrlConfig(RULE_PROVIDER_MIRRORS[0]!.baseUrl)).toEqual({
+      geoip: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
+      geosite: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
+      mmdb: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb",
+      asn: DEFAULT_GEOIP_ASN_URL,
+    });
+    expect(buildGeoxUrlConfig("https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo")).toMatchObject({
+      geoip: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat",
+      geosite: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat",
+      mmdb: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb",
+    });
+    expect(buildGeoxUrlConfig("https://ghfast.top/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo")).toEqual({
+      geoip: "https://ghfast.top/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
+      geosite: "https://ghfast.top/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
+      mmdb: "https://ghfast.top/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb",
+      asn: `https://ghfast.top/${DEFAULT_GEOIP_ASN_URL}`,
+    });
+    expect(
+      buildDefaultBaseConfigPatch({
+        ruleProviderBaseUrl: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo",
+      })["geox-url"]?.geoip,
+    ).toBe("https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat");
   });
 });

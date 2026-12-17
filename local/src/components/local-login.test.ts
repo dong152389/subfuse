@@ -435,4 +435,41 @@ describe("local login component", () => {
     expect(turnstileLoginView.setters[5]).toHaveBeenCalledWith("请先完成人机验证");
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
+
+  it("hides registration trigger and blocks registration submit when public registration is closed", async () => {
+    installWindow();
+    (globalThis as any).fetch = vi.fn();
+
+    const closedView = renderLogin({
+      0: { setupRequired: false, authenticated: false },
+      7: false,
+      8: "password",
+      9: {
+        emailEnabled: false,
+        githubEnabled: false,
+        registrationEnabled: false,
+        loaded: true,
+      },
+    });
+    expect(closedView.html).toContain("管理员已关闭开放注册，请使用已有账号登录");
+    expect(closedView.html).not.toContain("立即注册");
+
+    const blockedSubmitView = renderLogin({
+      0: { setupRequired: false, authenticated: false },
+      1: "newuser",
+      2: "password123",
+      3: "password123",
+      7: true,
+      8: "password",
+      9: {
+        emailEnabled: false,
+        githubEnabled: false,
+        registrationEnabled: false,
+        loaded: true,
+      },
+    });
+    await mocks.forms[0].onSubmit({ preventDefault: vi.fn() });
+    expect(blockedSubmitView.setters[5]).toHaveBeenCalledWith("管理员已关闭开放注册，请联系管理员创建账号");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
 });

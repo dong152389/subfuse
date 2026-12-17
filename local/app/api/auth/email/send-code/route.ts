@@ -21,6 +21,7 @@ import {
   type VerificationPurpose,
 } from "@local/lib/verification-code";
 import { isEmailWhitelisted, isSmtpConfigured, sendVerificationCodeEmail } from "@local/lib/email-service";
+import { isPublicRegistrationAllowed, REGISTRATION_CLOSED_MESSAGE } from "@local/lib/registration-settings";
 import { enforceTurnstileVerification } from "@local/lib/turnstile";
 
 const VALID_PURPOSES: VerificationPurpose[] = [
@@ -82,6 +83,9 @@ export async function POST(request: Request) {
 
   // Specific validations per purpose
   if (purpose === "register") {
+    if (!(await isPublicRegistrationAllowed())) {
+      return apiError(REGISTRATION_CLOSED_MESSAGE, "FORBIDDEN", 403);
+    }
     // Check email whitelist for registration
     const whitelist = await isEmailWhitelisted(email);
     if (!whitelist.allowed) {
@@ -105,6 +109,9 @@ export async function POST(request: Request) {
       select: { id: true },
     });
     if (!existing) {
+      if (!(await isPublicRegistrationAllowed())) {
+        return apiError(REGISTRATION_CLOSED_MESSAGE, "FORBIDDEN", 403);
+      }
       const whitelist = await isEmailWhitelisted(email);
       if (!whitelist.allowed) {
         return apiError(

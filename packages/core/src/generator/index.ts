@@ -7,6 +7,7 @@ import {
   buildDefaultBaseConfigPatch,
   buildDefaultUserConfig,
 } from "@subfuse/core/config/defaults";
+import { buildGeoxUrlConfig } from "@subfuse/core/rules/metadata";
 import {
   generateProxyGroups,
   generateRules,
@@ -369,11 +370,21 @@ export function generateClashConfig(options: GenerateOptions): ClashConfig {
   const defaultBaseConfigPatch = buildDefaultBaseConfigPatch({
     mixedPort: config.mixedPort,
     allowLan: config.allowLan,
+    ruleProviderBaseUrl: config.ruleProviderBaseUrl,
   }) as Record<string, unknown>;
+
+  const normalizedBasePatch = shouldUseDefaultBaseSections
+    ? null
+    : normalizeBaseConfigPatch(baseConfigRecord);
 
   const baseTopLevelPatch = shouldUseDefaultBaseSections
     ? defaultBaseConfigPatch
-    : normalizeBaseConfigPatch(baseConfigRecord);
+    : normalizedBasePatch!["geodata-mode"] === true && normalizedBasePatch!["geox-url"] === undefined
+      ? {
+          ...normalizedBasePatch,
+          "geox-url": buildGeoxUrlConfig(config.ruleProviderBaseUrl),
+        }
+      : normalizedBasePatch!;
 
   const proxyGroups = (() => {
     const allGroups = generateProxyGroups(generateOpts);

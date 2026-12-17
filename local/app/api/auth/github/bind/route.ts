@@ -19,6 +19,7 @@ import { prisma } from "@local/lib/prisma";
 import { verifyGitHubBindTicket } from "@local/lib/github-oauth";
 import { verifyVerificationCode } from "@local/lib/verification-code";
 import { isEmailWhitelisted } from "@local/lib/email-service";
+import { isPublicRegistrationAllowed, REGISTRATION_CLOSED_MESSAGE } from "@local/lib/registration-settings";
 import { SESSION_COOKIE, sessionCookieOptions, signSession } from "@local/lib/session";
 import { enforceTurnstileVerification } from "@local/lib/turnstile";
 
@@ -140,6 +141,9 @@ export async function POST(request: Request) {
       sessionVersion: typeof existingUser.sessionVersion === "number" ? existingUser.sessionVersion : 0,
     };
   } else {
+    if (!(await isPublicRegistrationAllowed())) {
+      return apiError(REGISTRATION_CLOSED_MESSAGE, "FORBIDDEN", 403);
+    }
     // Create new user
     const whitelist = await isEmailWhitelisted(email);
     if (!whitelist.allowed) {

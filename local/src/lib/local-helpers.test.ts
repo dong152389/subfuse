@@ -148,13 +148,26 @@ describe("local lib helpers", () => {
     await expect(getCurrentAdmin()).resolves.toBeNull();
 
     mocks.readSession.mockResolvedValueOnce({ adminId: "admin-1" });
-    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "admin-1", username: "root", sessionVersion: 0 });
-    await expect(getCurrentAdmin()).resolves.toEqual({ id: "admin-1", username: "root", sessionVersion: 0 });
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({
+      id: "admin-1",
+      username: "root",
+      passwordHash: "hashed-secret",
+      sessionVersion: 0,
+    });
+    const resolved = await getCurrentAdmin();
+    expect(resolved).toEqual({
+      id: "admin-1",
+      username: "root",
+      hasPassword: true,
+      sessionVersion: 0,
+    });
+    expect(resolved).not.toHaveProperty("passwordHash");
     expect(mocks.prisma.localAdmin.findUnique).toHaveBeenCalledWith({
       where: { id: "admin-1" },
       select: {
         id: true,
         username: true,
+        passwordHash: true,
         email: true,
         emailVerifiedAt: true,
         githubId: true,
@@ -175,12 +188,27 @@ describe("local lib helpers", () => {
     });
 
     mocks.readSession.mockResolvedValueOnce({ adminId: "admin-1", sessionVersion: 0 });
-    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "admin-1", username: "root", sessionVersion: 1 });
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({
+      id: "admin-1",
+      username: "root",
+      passwordHash: null,
+      sessionVersion: 1,
+    });
     await expect(getCurrentAdmin()).resolves.toBeNull();
 
     mocks.readSession.mockResolvedValueOnce({ adminId: "admin-1", sessionVersion: 2 });
-    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({ id: "admin-1", username: "root", sessionVersion: 2 });
-    await expect(getCurrentAdmin()).resolves.toEqual({ id: "admin-1", username: "root", sessionVersion: 2 });
+    mocks.prisma.localAdmin.findUnique.mockResolvedValueOnce({
+      id: "admin-1",
+      username: "root",
+      passwordHash: null,
+      sessionVersion: 2,
+    });
+    await expect(getCurrentAdmin()).resolves.toEqual({
+      id: "admin-1",
+      username: "root",
+      hasPassword: false,
+      sessionVersion: 2,
+    });
 
     mocks.prisma.localAdmin.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
     await expect(isSetupRequired()).resolves.toBe(true);
