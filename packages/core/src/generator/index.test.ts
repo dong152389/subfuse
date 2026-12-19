@@ -738,8 +738,8 @@ describe("generateClashConfig", () => {
     const groups = config["proxy-groups"] ?? [];
     const byName = new Map(groups.map((g) => [g.name, g]));
 
-    // 绑定的 select 分流组默认置顶派生链式落地节点
-    expect(byName.get("🤖 AI 服务")?.proxies?.[0]).toBe("US Landing [🤖 AI 中转]");
+    // 绑定的 select 分流组仅包含派生链式落地节点（由中转组完全接管，不混入「🚀 节点选择」或普通节点）
+    expect(byName.get("🤖 AI 服务")?.proxies).toEqual(["US Landing [🤖 AI 中转]"]);
     // 绑定的 url-test 分流组只测速派生链式落地节点，不混入未中转节点
     expect(byName.get("✨ Gemini")?.proxies).toEqual(["US Landing [🤖 AI 中转]"]);
     // 全局/自动测速/其他未绑定分流组绝不包含派生链式落地节点

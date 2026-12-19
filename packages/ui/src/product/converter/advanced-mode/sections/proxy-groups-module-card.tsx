@@ -332,14 +332,22 @@ export function ProxyGroupsModuleCard({
                 <span className="min-w-0 break-words text-sm font-medium text-fg">
                   {display.full}
                 </span>
-                {boundDialerNames && boundDialerNames.length > 0 && (
-                  <span
-                    className="inline-flex shrink-0 items-center rounded-full border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300"
-                    title={`已绑定链式代理：${boundDialerNames.join("、")}（优先走派生链式落地节点）`}
-                  >
-                    🔗 {boundDialerNames.length === 1 ? boundDialerNames[0] : `${boundDialerNames[0]} +${boundDialerNames.length - 1}`}
-                  </span>
-                )}
+                {boundDialerNames && boundDialerNames.length > 0 && (() => {
+                  const first = boundDialerNames[0];
+                  const firstLabel = first.startsWith("🔗") ? first : `🔗 ${first}`;
+                  const badgeText =
+                    boundDialerNames.length === 1
+                      ? firstLabel
+                      : `${firstLabel} +${boundDialerNames.length - 1}`;
+                  return (
+                    <span
+                      className="inline-flex shrink-0 items-center rounded-full border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300"
+                      title={`已由中转代理组接管出口：${boundDialerNames.join("、")}`}
+                    >
+                      {badgeText}
+                    </span>
+                  );
+                })()}
                 <div className="flex shrink-0 items-center gap-1">
                   {!isCore && (
                     <Button

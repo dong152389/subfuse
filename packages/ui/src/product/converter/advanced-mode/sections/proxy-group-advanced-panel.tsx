@@ -11,6 +11,13 @@ import { Input } from "@subfuse/ui/components/ui/input";
 import { toast } from "@subfuse/ui/components/ui/toaster";
 import { cn } from "@subfuse/ui/lib/utils";
 import { PROXY_GROUP_MODULES, generateProxyGroups } from "@subfuse/core/generator/proxy-groups";
+import {
+  collectActiveProxyGroupKeys,
+  normalizeDialerBindProxyGroups,
+  resolveDialerProxyNodes,
+  sanitizeDialerProxyGroups,
+} from "@subfuse/core/generator/dialer-bindings";
+import { getValidDialerRelayGroupNames } from "@subfuse/core/subscription/dialer-relay-group-names";
 import { resolveProxyGroupModuleName } from "@subfuse/core/proxy-group-name";
 import { REGION_PRESETS } from "@subfuse/core/proxy-group-advanced";
 import { getProxyGroupMemberKey } from "@subfuse/core/proxy-group-targets";
@@ -146,6 +153,7 @@ export function ProxyGroupAdvancedPanel({
     proxyGroupAdvanced,
     builtinRuleEdits,
     proxyGroupNameOverrides,
+    dialerProxyGroups = [],
     testUrl,
     testInterval,
     ruleProviderBaseUrl,
@@ -457,8 +465,104 @@ export function ProxyGroupAdvancedPanel({
     onChange({ extraMembers: [], excludedMembers: [], memberOrder: [] });
   }, [onChange]);
 
+  const targetGroupKey = `${target.kind}:${target.id}`;
+  const boundDialerState = React.useMemo(() => {
+    const enabledDialers = dialerProxyGroups.filter((g) => g && g.enabled !== false);
+    const matchingDialers = enabledDialers.filter((g) =>
+      normalizeDialerBindProxyGroups(g.bindProxyGroups).includes(targetGroupKey),
+    );
+    if (matchingDialers.length === 0) {
+      return { dialerNames: [] as string[], derivedProxyNames: [] as string[] };
+    }
+    const dialerNames = matchingDialers
+      .map((g) => (typeof g.name === "string" ? g.name.trim() : ""))
+      .filter(Boolean);
+    const validRelayGroupNames = getValidDialerRelayGroupNames({
+      customProxyGroups,
+      enabledGroups: enabledProxyGroups,
+      proxyGroupNameOverrides,
+    });
+    const sanitized = sanitizeDialerProxyGroups(
+      matchingDialers,
+      effectiveNodeNameSet,
+      validRelayGroupNames,
+    );
+    const activeGroupKeys = collectActiveProxyGroupKeys(
+      enabledProxyGroups,
+      customProxyGroups.filter((g) => g && g.enabled !== false),
+    );
+    const resolved = resolveDialerProxyNodes({
+      nodes: effectiveNodes,
+      groups: sanitized,
+      activeGroupKeys,
+    });
+    return {
+      dialerNames,
+      derivedProxyNames: resolved.scopedProxyNamesByGroupKey[targetGroupKey] ?? [],
+    };
+  }, [
+    customProxyGroups,
+    dialerProxyGroups,
+    effectiveNodeNameSet,
+    effectiveNodes,
+    enabledProxyGroups,
+    proxyGroupNameOverrides,
+    targetGroupKey,
+  ]);
+  const isTakenOverByDialer = boundDialerState.derivedProxyNames.length > 0;
+
   return (
     <div className="border-t border-ink/10">
+      {isTakenOverByDialer ? (
+        <div className="p-3 space-y-2.5">
+          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-amber-200">
+                已由中转代理组接管出口（无需在此手动选择节点）
+              </span>
+              {boundDialerState.dialerNames.map((name) => (
+                <Badge
+                  key={name}
+                  variant="outline"
+                  className="border-amber-500/40 bg-amber-500/15 text-[10px] text-amber-200"
+                >
+                  {name}
+                </Badge>
+              ))}
+            </div>
+            <p className="text-[11px] text-amber-100/75 leading-relaxed">
+              当前分流组仅使用下方派生的链式落地节点，不会混入全局节点。如需更换前置中转或落地节点，直接到上方「中转代理组」调整即可。
+            </p>
+          </div>
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium text-fg-50">
+              当前生效的链式出口（{boundDialerState.derivedProxyNames.length} 个）
+            </div>
+            <div className="space-y-1">
+              {boundDialerState.derivedProxyNames.map((proxyName) => (
+                <div
+                  key={proxyName}
+                  className="flex items-center justify-between gap-2 rounded border border-amber-500/20 bg-ink/5 px-2.5 py-1.5 text-xs text-fg"
+                >
+                  <span className="truncate">{proxyName}</span>
+                  <Badge
+                    variant="outline"
+                    className="shrink-0 border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-300"
+                  >
+                    链式出口
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          {boundDialerState.dialerNames.length > 0 && (
+            <div className="mx-3 mt-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200/90">
+              已绑定中转组「{boundDialerState.dialerNames.join("、")}」，请在上方「中转代理组」同时选择中转节点和落地节点后自动接管出口。
+            </div>
+          )}
       <div className="grid gap-0 md:grid-cols-[1fr_1fr_1fr]">
         <div className="p-3">
           <div className={ADVANCED_PANEL_TITLE_CLASS}>导入源</div>
@@ -623,6 +727,8 @@ export function ProxyGroupAdvancedPanel({
           )}
         </div>
       </div>
+        </>
+      )}
 
       <div className="mx-3 h-px bg-ink/10" />
 

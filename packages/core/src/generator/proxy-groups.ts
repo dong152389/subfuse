@@ -239,15 +239,14 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
   };
   const applyScopedDialerProxies = (
     groupKey: string,
-    groupType: ProxyGroupGroupType,
+    _groupType: ProxyGroupGroupType,
     proxies: string[]
   ): { proxies: string[]; omitProviderUse: boolean } => {
     const scoped = getScopedDialerProxies(groupKey);
     if (scoped.length === 0) return { proxies, omitProviderUse: false };
-    if (groupType === "url-test" || groupType === "load-balance") {
-      return { proxies: scoped, omitProviderUse: true };
-    }
-    return { proxies: policyTargets(...scoped, ...proxies), omitProviderUse: false };
+    // 分流组已由中转代理组接管出口：仅保留派生链式落地节点，
+    // 既无需用户在分流组内手动筛节点，也避免 Clash store-selected 缓存继续停留在旧的「🚀 节点选择」。
+    return { proxies: scoped, omitProviderUse: true };
   };
 
   // 辅助函数：生成单个代理组
@@ -265,7 +264,7 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
             "REJECT",
             ...nodeNames
           );
-          const { proxies: finalProxies } = applyScopedDialerProxies(
+          const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
             moduleGroupKey,
             groupType,
             resolveGroupProxyNames(defaultProxies, advanced, {
@@ -279,11 +278,11 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
             type: "select",
             // “节点选择”组本身不应包含自己；默认先走“⚡ 自动选择”更符合开箱即用
             proxies: finalProxies,
-            ...providerUse,
+            ...(omitProviderUse ? {} : providerUse),
           });
         } else {
           const defaultProxies = moduleBaseProxies.filter((target) => target !== moduleName);
-          const { proxies: finalProxies } = applyScopedDialerProxies(
+          const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
             moduleGroupKey,
             groupType,
             resolveGroupProxyNames(defaultProxies, advanced, {
@@ -296,7 +295,7 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
             name: moduleName,
             type: "select",
             proxies: finalProxies,
-            ...providerUse,
+            ...(omitProviderUse ? {} : providerUse),
           });
         }
         break;
@@ -321,7 +320,7 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
       }
 
       case "fallback": {
-        const { proxies: finalProxies } = applyScopedDialerProxies(
+        const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
           moduleGroupKey,
           groupType,
           resolveGroupProxyNames(filteredNodeNames, advanced, {
@@ -334,6 +333,8 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
           moduleName,
           groupType,
           finalProxies,
+          undefined,
+          omitProviderUse ? {} : providerUse,
         ));
         break;
       }
@@ -361,7 +362,7 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
       case "reject-first":
         {
           const defaultProxies = fallbackTargets("REJECT", "DIRECT", selectTarget).filter((target) => target !== moduleName);
-          const { proxies: finalProxies } = applyScopedDialerProxies(
+          const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
             moduleGroupKey,
             groupType,
             resolveGroupProxyNames(defaultProxies, advanced, {
@@ -374,7 +375,7 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
             name: moduleName,
             type: "select",
             proxies: finalProxies,
-            ...providerUse,
+            ...(omitProviderUse ? {} : providerUse),
           });
         }
         break;
@@ -389,7 +390,7 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
             autoTarget,
             ...filteredNodeNames
           ).filter((target) => target !== moduleName);
-          const { proxies: finalProxies } = applyScopedDialerProxies(
+          const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
             moduleGroupKey,
             groupType,
             resolveGroupProxyNames(defaultProxies, advanced, {
@@ -403,7 +404,7 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
             type: "select",
             // 私有网络/国内服务：默认 DIRECT，但也提供自动选择
             proxies: finalProxies,
-            ...providerUse,
+            ...(omitProviderUse ? {} : providerUse),
           });
         }
         break;
@@ -464,12 +465,12 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
       return createGeneratedProxyGroup(customGroup.name, customGroup.groupType, finalProxies, undefined, omitProviderUse ? {} : providerUse, customGroup.advanced?.testUrl);
     }
     if (customGroup.groupType === "fallback") {
-      const { proxies: finalProxies } = applyScopedDialerProxies(
+      const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
         customGroupKey,
         customGroup.groupType,
         resolveCustom(filteredNodeNames),
       );
-      return createGeneratedProxyGroup(customGroup.name, customGroup.groupType, finalProxies);
+      return createGeneratedProxyGroup(customGroup.name, customGroup.groupType, finalProxies, undefined, omitProviderUse ? {} : providerUse);
     }
     if (customGroup.groupType === "load-balance") {
       const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
@@ -486,7 +487,7 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
       );
     }
     if (customGroup.groupType === "direct-first") {
-      const { proxies: finalProxies } = applyScopedDialerProxies(
+      const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
         customGroupKey,
         customGroup.groupType,
         resolveCustom(
@@ -499,11 +500,11 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
         name: customGroup.name,
         type: "select",
         proxies: finalProxies,
-        ...providerUse,
+        ...(omitProviderUse ? {} : providerUse),
       };
     }
     if (customGroup.groupType === "reject-first") {
-      const { proxies: finalProxies } = applyScopedDialerProxies(
+      const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
         customGroupKey,
         customGroup.groupType,
         resolveCustom(
@@ -516,10 +517,10 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
         name: customGroup.name,
         type: "select",
         proxies: finalProxies,
-        ...providerUse,
+        ...(omitProviderUse ? {} : providerUse),
       };
     }
-    const { proxies: finalProxies } = applyScopedDialerProxies(
+    const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
       customGroupKey,
       customGroup.groupType,
       resolveCustom(customBaseProxies.filter((target) => target !== customGroup.name)),
@@ -528,7 +529,7 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
       name: customGroup.name,
       type: "select",
       proxies: finalProxies,
-      ...providerUse,
+      ...(omitProviderUse ? {} : providerUse),
     };
   };
 

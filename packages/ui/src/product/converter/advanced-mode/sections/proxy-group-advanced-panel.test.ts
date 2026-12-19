@@ -360,4 +360,38 @@ describe("ProxyGroupAdvancedPanel", () => {
     ]);
     expect(insertMemberAfterProtected(resolved, { kind: "node", name: "Old" })).toEqual(existing);
   });
+
+  it("shows dialer takeover view instead of manual member pickers when bound to an active dialer group", () => {
+    mocks.store = {
+      ...mocks.store,
+      nodes: [node("HK Relay"), node("US Landing")],
+      enabledProxyGroups: ["select", "auto", "gemini"],
+      dialerProxyGroups: [
+        {
+          id: "dialer-1",
+          name: "🔗 家宽中转",
+          enabled: true,
+          type: "select",
+          relayNodes: ["HK Relay"],
+          targetNodes: ["US Landing"],
+          bindProxyGroups: ["module:gemini"],
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(ProxyGroupAdvancedPanel, {
+        target: { kind: "module", id: "gemini", name: "✨ Gemini" },
+        advanced: {},
+        onChange: vi.fn(),
+        rulesCount: 1,
+        rulesContent: React.createElement("div", null, "gemini-rules"),
+      }),
+    );
+
+    expect(html).toContain("已由中转代理组接管出口（无需在此手动选择节点）");
+    expect(html).toContain("US Landing [🔗 家宽中转]");
+    expect(html).toContain("gemini-rules");
+    expect(html).not.toContain("暂无已启用成员");
+  });
 });
