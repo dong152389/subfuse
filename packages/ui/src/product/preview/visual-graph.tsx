@@ -10,6 +10,13 @@ import {
   PROXY_GROUP_MODULES,
   generateProxyGroups,
 } from "@subfuse/core/generator/proxy-groups";
+import {
+  collectActiveProxyGroupKeys,
+  normalizeDialerBindProxyGroups,
+  resolveDialerProxyNodes,
+  sanitizeDialerProxyGroups,
+} from "@subfuse/core/generator/dialer-bindings";
+import { getValidDialerRelayGroupNames } from "@subfuse/core/subscription/dialer-relay-group-names";
 import { getModuleRuleOrderKey } from "@subfuse/core/generator/module-rules";
 import { resolveProxyGroupModuleName } from "@subfuse/core/proxy-group-name";
 import { resolveProxyGroupTargetName } from "@subfuse/core/proxy-group-targets";
@@ -141,8 +148,26 @@ export function VisualGraph() {
   // 生成当前配置下的代理组（用于显示“默认选中项”）
   const generatedProxyGroups = React.useMemo(() => {
     if (effectiveNodes.length === 0) return [];
+    const enabledDialers = dialerProxyGroups.filter((g) => g && g.enabled !== false);
+    const validRelayGroupNames = getValidDialerRelayGroupNames({
+      customProxyGroups,
+      enabledGroups: enabledProxyGroups,
+      proxyGroupNameOverrides,
+    });
+    const sanitizedDialers = enabledDialers.length > 0
+      ? sanitizeDialerProxyGroups(enabledDialers, effectiveNodeNameSet, validRelayGroupNames)
+      : [];
+    const activeGroupKeys = collectActiveProxyGroupKeys(enabledProxyGroups, activeCustomProxyGroups);
+    const resolvedDialers = sanitizedDialers.length > 0
+      ? resolveDialerProxyNodes({
+          nodes: effectiveNodes,
+          groups: sanitizedDialers,
+          activeGroupKeys,
+        })
+      : { scopedProxyNamesByGroupKey: {} };
     return generateProxyGroups({
       nodes: effectiveNodes,
+      scopedDialerProxyNamesByGroupKey: resolvedDialers.scopedProxyNamesByGroupKey,
       enabledModules: enabledProxyGroups,
       ruleProviderBaseUrl,
       testUrl,
@@ -155,6 +180,9 @@ export function VisualGraph() {
     });
   }, [
     effectiveNodes,
+    effectiveNodeNameSet,
+    dialerProxyGroups,
+    customProxyGroups,
     enabledProxyGroups,
     ruleProviderBaseUrl,
     testUrl,
@@ -274,29 +302,45 @@ export function VisualGraph() {
       };
     });
 
+    const groupNameByKey = new Map<string, string>();
+    for (const m of PROXY_GROUP_MODULES) {
+      groupNameByKey.set(`module:${m.id}`, resolveModuleName(m));
+    }
+    for (const g of activeCustomProxyGroups) {
+      if (g && typeof g.id === "string" && g.id.trim() && typeof g.name === "string" && g.name.trim()) {
+        groupNameByKey.set(`custom:${g.id}`, g.name.trim());
+      }
+    }
+
     const dialerGroups: VisualDisplayGroup[] =
       enabledDialerProxyGroups.length === 0
         ? []
-        : enabledDialerProxyGroups.map((g) => ({
-            id: `dialer:${g.id}`,
-            name: g.name,
-            emoji: getDialerEmojiFromName(g.name),
-            groupType: g.type,
-            category: "dialer",
-            rules: [],
-            dialer: {
-              relayNodes: Array.isArray(g.relayNodes)
-                ? g.relayNodes.filter(
-                    (name) =>
-                      !rawNodeNameSet.has(name) || effectiveNodeNameSet.has(name),
-                  )
-                : [],
-              targetNodes: Array.isArray(g.targetNodes)
-                ? g.targetNodes.filter((name) => effectiveNodeNameSet.has(name))
-                : [],
-              type: g.type,
-            },
-          }));
+        : enabledDialerProxyGroups.map((g) => {
+            const boundGroupNames = normalizeDialerBindProxyGroups(g.bindProxyGroups)
+              .map((key) => groupNameByKey.get(key))
+              .filter((name): name is string => Boolean(name));
+            return {
+              id: `dialer:${g.id}`,
+              name: g.name,
+              emoji: getDialerEmojiFromName(g.name),
+              groupType: g.type,
+              category: "dialer",
+              rules: [],
+              dialer: {
+                relayNodes: Array.isArray(g.relayNodes)
+                  ? g.relayNodes.filter(
+                      (name) =>
+                        !rawNodeNameSet.has(name) || effectiveNodeNameSet.has(name),
+                    )
+                  : [],
+                targetNodes: Array.isArray(g.targetNodes)
+                  ? g.targetNodes.filter((name) => effectiveNodeNameSet.has(name))
+                  : [],
+                type: g.type,
+                ...(boundGroupNames.length > 0 ? { boundGroupNames } : {}),
+              },
+            };
+          });
 
     const merged = (() => {
       if (dialerGroups.length === 0) return base;

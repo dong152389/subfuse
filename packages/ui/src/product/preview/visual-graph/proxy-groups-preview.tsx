@@ -28,6 +28,7 @@ export type VisualDisplayGroup = {
     relayNodes: string[];
     targetNodes: string[];
     type: ProxyGroupGroupType;
+    boundGroupNames?: string[];
   };
 };
 
@@ -398,7 +399,9 @@ export function ProxyGroupsPreview({
                   <DialerArrow preferVertical={preferVerticalDialerLayout} />
                   <DialerStep preferVertical={preferVerticalDialerLayout}>
                     <span className="px-2 py-1 rounded bg-ink/5 text-fg-70 text-[10px] whitespace-nowrap">
-                      谷歌服务
+                      {group.dialer?.boundGroupNames && group.dialer.boundGroupNames.length > 0
+                        ? group.dialer.boundGroupNames.join(" / ")
+                        : "谷歌服务"}
                     </span>
                   </DialerStep>
                 </div>

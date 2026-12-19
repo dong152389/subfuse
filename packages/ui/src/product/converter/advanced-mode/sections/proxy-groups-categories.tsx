@@ -23,6 +23,13 @@ import {
   PROXY_GROUP_MODULES,
   generateProxyGroups,
 } from "@subfuse/core/generator/proxy-groups";
+import {
+  collectActiveProxyGroupKeys,
+  normalizeDialerBindProxyGroups,
+  resolveDialerProxyNodes,
+  sanitizeDialerProxyGroups,
+} from "@subfuse/core/generator/dialer-bindings";
+import { getValidDialerRelayGroupNames } from "@subfuse/core/subscription/dialer-relay-group-names";
 import type { EffectiveModuleRuleSource, HiddenPresetRuleIds } from "@subfuse/core/generator/module-rules";
 import { resolveProxyGroupModuleName } from "@subfuse/core/proxy-group-name";
 import { resolveProxyGroupTargetName } from "@subfuse/core/proxy-group-targets";
@@ -178,10 +185,48 @@ export function ProxyGroupsCategories() {
     }
     return grouped;
   }, [hiddenProxyGroups]);
+  const boundDialerNamesByGroupKey = React.useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const group of dialerProxyGroups) {
+      if (!group || group.enabled === false) continue;
+      const name = typeof group.name === "string" ? group.name.trim() : "";
+      if (!name) continue;
+      for (const key of normalizeDialerBindProxyGroups(group.bindProxyGroups)) {
+        const list = map.get(key) ?? [];
+        if (!list.includes(name)) {
+          list.push(name);
+          map.set(key, list);
+        }
+      }
+    }
+    return map;
+  }, [dialerProxyGroups]);
   const generatedProxyGroupNodeCounts = React.useMemo(() => {
     if (effectiveNodes.length === 0) return new Map<string, number>();
+    const baseNodeNameSet = new Set(effectiveNodes.map((node) => node.name));
+    const enabledDialers = dialerProxyGroups.filter((g) => g && g.enabled !== false);
+    const validRelayGroupNames = getValidDialerRelayGroupNames({
+      customProxyGroups,
+      enabledGroups: enabledProxyGroups,
+      proxyGroupNameOverrides,
+    });
+    const sanitizedDialers = enabledDialers.length > 0
+      ? sanitizeDialerProxyGroups(enabledDialers, baseNodeNameSet, validRelayGroupNames)
+      : [];
+    const activeGroupKeys = collectActiveProxyGroupKeys(
+      enabledProxyGroups,
+      customProxyGroups.filter((g) => g && g.enabled !== false),
+    );
+    const resolvedDialers = sanitizedDialers.length > 0
+      ? resolveDialerProxyNodes({
+          nodes: effectiveNodes,
+          groups: sanitizedDialers,
+          activeGroupKeys,
+        })
+      : { derivedNodes: [], scopedProxyNamesByGroupKey: {} };
     const generated = generateProxyGroups({
       nodes: effectiveNodes,
+      scopedDialerProxyNamesByGroupKey: resolvedDialers.scopedProxyNamesByGroupKey,
       enabledModules: enabledProxyGroups,
       ruleProviderBaseUrl,
       testUrl,
@@ -192,7 +237,10 @@ export function ProxyGroupsCategories() {
       builtinRuleEdits,
       proxyGroupNameOverrides,
     });
-    const nodeNameSet = new Set(effectiveNodes.map((node) => node.name));
+    const nodeNameSet = new Set([
+      ...baseNodeNameSet,
+      ...resolvedDialers.derivedNodes.map((node) => node.name),
+    ]);
     return new Map(
       generated.map((group) => [
         group.name,
@@ -208,6 +256,7 @@ export function ProxyGroupsCategories() {
     );
   }, [
     effectiveNodes,
+    dialerProxyGroups,
     enabledProxyGroups,
     ruleProviderBaseUrl,
     testUrl,
@@ -629,6 +678,7 @@ export function ProxyGroupsCategories() {
                               }
                               advancedMode={proxyGroupAdvancedModeEnabled}
                               nodeCount={generatedProxyGroupNodeCounts.get(display.full) ?? 0}
+                              boundDialerNames={boundDialerNamesByGroupKey.get(`module:${module.id}`)}
                               renderAdvancedContent={(rulesContent, rulesCount) => (
                                 <ProxyGroupAdvancedPanel
                                   target={{ kind: "module", id: module.id, name: display.full }}

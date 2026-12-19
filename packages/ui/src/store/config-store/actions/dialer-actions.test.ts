@@ -162,4 +162,41 @@ describe("createDialerActions", () => {
       targetNodes: ["Target Z"],
     });
   });
+
+  it("toggles bindProxyGroups and auto-enables disabled or hidden rule groups", () => {
+    const { actions, getState } = createHarness({
+      enabledProxyGroups: ["select", "auto", "final"],
+      hiddenProxyGroups: ["gemini"],
+      customProxyGroups: [
+        { id: "custom-ai", name: "自定义 AI", emoji: "🧩", groupType: "select", enabled: false },
+      ],
+      dialerProxyGroups: [
+        {
+          id: "dialer-1",
+          name: "🤖 AI 中转",
+          enabled: true,
+          type: "select",
+          relayNodes: ["HK"],
+          targetNodes: ["US"],
+        },
+      ],
+    });
+
+    actions.toggleDialerBindProxyGroup("dialer-1", "module:gemini");
+    expect(getState().dialerProxyGroups[0].bindProxyGroups).toEqual(["module:gemini"]);
+    expect(getState().enabledProxyGroups).toContain("gemini");
+    expect(getState().hiddenProxyGroups).not.toContain("gemini");
+
+    actions.toggleDialerBindProxyGroup("dialer-1", "custom:custom-ai");
+    expect(getState().dialerProxyGroups[0].bindProxyGroups).toEqual([
+      "module:gemini",
+      "custom:custom-ai",
+    ]);
+    expect(getState().customProxyGroups[0].enabled).toBe(true);
+
+    // 取消最后一个绑定时自动恢复为全局模式（删除 bindProxyGroups 字段）
+    actions.toggleDialerBindProxyGroup("dialer-1", "module:gemini");
+    actions.toggleDialerBindProxyGroup("dialer-1", "custom:custom-ai");
+    expect(getState().dialerProxyGroups[0].bindProxyGroups).toBeUndefined();
+  });
 });

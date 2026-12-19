@@ -16,8 +16,13 @@ import {
   isSubscriptionInfoNodeName,
 } from "./proxy-groups";
 import { 
+  collectActiveProxyGroupKeys,
   generateDialerProxyGroups, 
-  applyDialerProxy 
+  applyDialerProxy,
+  isScopedDialerProxyGroup,
+  normalizeDialerBindProxyGroups,
+  resolveDialerProxyNodes,
+  sanitizeDialerProxyGroups,
 } from "./chain";
 import { DEFAULT_DNS_CONFIG } from "./dns";
 import { resolveProxyGroupModuleName } from "@subfuse/core/proxy-group-name";
@@ -252,42 +257,6 @@ export function generateClashConfig(options: GenerateOptions): ClashConfig {
   // 确保 proxies.name 全局唯一（否则 Clash 校验会失败）
   const uniqueNodes = ensureUniqueProxyNames(supportedNodes);
 
-  // 中转代理组依赖节点名称；订阅更新/重命名后可能出现“引用了不存在的节点”。
-  // 在生成阶段做一次清理，避免输出到 Clash 后出现无效 proxies 引用。
-  const sanitizeDialerProxyGroups = (
-    groups: DialerProxyGroup[],
-    availableNodeNames: Set<string>,
-    availableGroupNames: Set<string>
-  ): DialerProxyGroup[] => {
-    const builtinRelays = new Set<string>(["DIRECT"]);
-    const normalizeList = (list: string[]) => {
-      const out: string[] = [];
-      const seen = new Set<string>();
-      for (const raw of list) {
-        const name = typeof raw === "string" ? raw.trim() : "";
-        if (!name) continue;
-        if (seen.has(name)) continue;
-        seen.add(name);
-        out.push(name);
-      }
-      return out;
-    };
-
-    return groups.map((g) => {
-      const relayNodes = normalizeList(g.relayNodes).filter(
-        (n) => builtinRelays.has(n) || availableNodeNames.has(n) || availableGroupNames.has(n)
-      );
-      const targetNodes = normalizeList(g.targetNodes).filter((n) => availableNodeNames.has(n));
-
-      // 若中转节点为空，则该组无法工作：同时清空目标节点，避免 dialer-proxy 指向一个不存在的组。
-      if (relayNodes.length === 0) {
-        return { ...g, relayNodes: [], targetNodes: [] };
-      }
-
-      return { ...g, relayNodes, targetNodes };
-    });
-  };
-
   const nodeNameSet = new Set(uniqueNodes.map((n) => n.name));
   const activeCustomProxyGroups = customProxyGroups.filter((g) => g && g.enabled !== false);
   const validRelayGroupNames = getValidDialerRelayGroupNames({
@@ -304,10 +273,22 @@ export function generateClashConfig(options: GenerateOptions): ClashConfig {
       )
     : [];
 
-  // 应用 dialer-proxy 到目标节点（基于最终输出的唯一节点名）
-  const allNodes = sanitizedDialerProxyGroups.length > 0
-    ? applyDialerProxy(uniqueNodes, sanitizedDialerProxyGroups)
-    : uniqueNodes;
+  // 处理中转代理：
+  // - 全局模式中转组直接给目标节点写入 dialer-proxy
+  // - 绑定分流组的中转组从原始节点克隆派生专属链式节点，仅注入到所绑定的分流组
+  const activeGroupKeys = collectActiveProxyGroupKeys(config.enabledGroups, activeCustomProxyGroups);
+  const resolvedDialerNodes = sanitizedDialerProxyGroups.length > 0
+    ? resolveDialerProxyNodes({
+        nodes: uniqueNodes,
+        groups: sanitizedDialerProxyGroups,
+        activeGroupKeys,
+      })
+    : {
+        baseNodes: uniqueNodes,
+        derivedNodes: [],
+        allNodes: uniqueNodes,
+        scopedProxyNamesByGroupKey: {},
+      };
   const validDialerProxyNames = new Set<string>([
     "DIRECT",
     ...nodeNameSet,
@@ -315,13 +296,18 @@ export function generateClashConfig(options: GenerateOptions): ClashConfig {
     ...validRelayGroupNames,
     ...sanitizedDialerProxyGroups.map((g) => g.name.trim()).filter(Boolean),
   ]);
-  const outputNodes = allNodes.map((node) => {
+  const sanitizeOutputNode = (node: ParsedNode): ParsedNode => {
     const record = node as unknown as Record<string, unknown>;
     const dialerProxy = typeof record["dialer-proxy"] === "string" ? record["dialer-proxy"].trim() : "";
     if (!dialerProxy || validDialerProxyNames.has(dialerProxy)) return node;
     const { ["dialer-proxy"]: _dialerProxy, ...withoutDialerProxy } = record;
     return withoutDialerProxy as unknown as ParsedNode;
-  });
+  };
+  const baseOutputNodes = resolvedDialerNodes.baseNodes.map(sanitizeOutputNode);
+  const derivedOutputNodes = resolvedDialerNodes.derivedNodes.map(sanitizeOutputNode);
+  const outputNodes = derivedOutputNodes.length > 0
+    ? [...baseOutputNodes, ...derivedOutputNodes]
+    : baseOutputNodes;
 
   // 为部分节点生成 listeners（mixed inbound → 固定走指定 proxy）
   const listeners = (() => {
@@ -350,9 +336,10 @@ export function generateClashConfig(options: GenerateOptions): ClashConfig {
     proxyProviderNames
   ) as unknown as ProxyGroup[];
 
-  // 生成选项
+  // 生成选项（proxy-groups 仅基于 baseOutputNodes 构建，派生链式节点只按绑定映射注入目标分流组）
   const generateOpts = {
-    nodes: outputNodes,
+    nodes: baseOutputNodes,
+    scopedDialerProxyNamesByGroupKey: resolvedDialerNodes.scopedProxyNamesByGroupKey,
     proxyProviderNames,
     enabledModules: config.enabledGroups,
     ruleProviderBaseUrl: config.ruleProviderBaseUrl,
@@ -621,5 +608,10 @@ export {
   generateRuleProviders,
   generateDialerProxyGroups,
   applyDialerProxy,
+  collectActiveProxyGroupKeys,
+  isScopedDialerProxyGroup,
+  normalizeDialerBindProxyGroups,
+  resolveDialerProxyNodes,
+  sanitizeDialerProxyGroups,
   configToYaml,
 };

@@ -1,4 +1,5 @@
 import type { GenerateOptions } from "@subfuse/core/generator";
+import { normalizeDialerBindProxyGroups } from "@subfuse/core/generator/dialer-bindings";
 import { normalizePersistedRuleOrder } from "@subfuse/core/generator/rules";
 import type { DialerProxyGroup } from "@subfuse/core/types/template-config";
 import type { ParsedNode } from "@subfuse/core/types/node";
@@ -177,6 +178,7 @@ function normalizeDialerProxyGroups(value: unknown): DialerProxyGroup[] {
     const enabled = typeof item.enabled === "boolean" ? item.enabled : undefined;
     const relayNodes = normalizeStringArray(item.relayNodes);
     const targetNodes = normalizeStringArray(item.targetNodes);
+    const bindProxyGroups = normalizeDialerBindProxyGroups(item.bindProxyGroups);
 
     out.push({
       id,
@@ -185,6 +187,7 @@ function normalizeDialerProxyGroups(value: unknown): DialerProxyGroup[] {
       ...(type === "load-balance" ? { strategy: strategy ?? DEFAULT_LOAD_BALANCE_STRATEGY } : {}),
       relayNodes,
       targetNodes,
+      ...(bindProxyGroups.length > 0 ? { bindProxyGroups } : {}),
       ...(normalizeGroupTestUrl(item.testUrl) ? { testUrl: normalizeGroupTestUrl(item.testUrl) } : {}),
       ...(enabled !== undefined ? { enabled } : {}),
     });

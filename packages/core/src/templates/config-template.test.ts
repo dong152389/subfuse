@@ -294,4 +294,47 @@ describe("validateSubFuseTemplateConfig", () => {
       "module:global:geolocation-!cn",
     ]);
   });
+
+  it("validates dialerProxyGroups.bindProxyGroups keys", () => {
+    const okResult = validateSubFuseTemplateConfig(
+      validConfig({
+        dialerProxyGroups: [
+          {
+            id: "dialer-ai",
+            name: "🤖 AI 中转",
+            type: "select",
+            relayNodes: ["HK"],
+            targetNodes: ["US"],
+            bindProxyGroups: ["module:ai", "module:gemini", "module:ai"],
+          },
+        ],
+      })
+    );
+    expect(okResult.ok).toBe(true);
+    if (okResult.ok) {
+      expect(okResult.config.dialerProxyGroups[0].bindProxyGroups).toEqual([
+        "module:ai",
+        "module:gemini",
+      ]);
+    }
+
+    const badResult = validateSubFuseTemplateConfig(
+      validConfig({
+        dialerProxyGroups: [
+          {
+            id: "dialer-bad",
+            name: "Bad",
+            type: "select",
+            relayNodes: ["HK"],
+            targetNodes: ["US"],
+            bindProxyGroups: ["invalid-key"],
+          },
+        ],
+      })
+    );
+    expect(badResult).toEqual({
+      ok: false,
+      error: "dialerProxyGroups.bindProxyGroups 包含无效的分流组标识",
+    });
+  });
 });

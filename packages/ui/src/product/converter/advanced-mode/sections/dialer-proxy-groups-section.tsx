@@ -18,6 +18,10 @@ import { Input } from "@subfuse/ui/components/ui/input";
 import { Switch } from "@subfuse/ui/components/ui/switch";
 import { toast } from "@subfuse/ui/components/ui/toaster";
 import { DEFAULT_LOAD_BALANCE_STRATEGY, type ProxyGroupGroupType } from "@subfuse/core/types/config";
+import {
+  isScopedDialerProxyGroup,
+  normalizeDialerBindProxyGroups,
+} from "@subfuse/core/generator/dialer-bindings";
 import { PROXY_GROUP_MODULES } from "@subfuse/core/generator/proxy-groups";
 import { resolveProxyGroupModuleName } from "@subfuse/core/proxy-group-name";
 import { getValidDialerRelayGroupNames } from "@subfuse/core/subscription/dialer-relay-group-names";
@@ -47,6 +51,15 @@ type DialerSelectableNode = {
 
 const DIRECT_RELAY_OPTION: DialerSelectableNode = { name: "DIRECT", type: "DIRECT" };
 const DIALER_NODE_LIST_HEIGHT_CLASS = "max-h-56 overflow-y-auto custom-scrollbar space-y-1";
+const EXCLUDED_BIND_MODULE_IDS = new Set(["select", "auto", "ad", "private", "cn"]);
+const PRIORITY_BIND_MODULE_IDS = new Set(["ai", "gemini"]);
+
+type BindableProxyGroupOption = {
+  key: string;
+  name: string;
+  kind: "module" | "custom";
+  enabled: boolean;
+};
 
 export function DialerProxyGroupsSection({
   isExpanded,
@@ -61,12 +74,14 @@ export function DialerProxyGroupsSection({
     dialerProxyGroups,
     customProxyGroups,
     enabledProxyGroups,
+    hiddenProxyGroups = [],
     proxyGroupNameOverrides,
     addDialerProxyGroup,
     removeDialerProxyGroup,
     updateDialerProxyGroup,
     addNodeToDialerGroup,
     removeNodeFromDialerGroup,
+    toggleDialerBindProxyGroup,
     groupListeners = [],
     setGroupListener,
     dnsYaml,
@@ -88,6 +103,9 @@ export function DialerProxyGroupsSection({
   const [relaySearchByGroupId, setRelaySearchByGroupId] = React.useState<Record<string, string>>({});
   const [targetSearchByGroupId, setTargetSearchByGroupId] = React.useState<Record<string, string>>({});
   const [settingsDialerGroupId, setSettingsDialerGroupId] = React.useState<string | null>(null);
+  // 注意：新增 useState 追加在末尾，保持既有测试的 setter 索引稳定
+  const [expandedBindPickers, setExpandedBindPickers] = React.useState<Set<string>>(new Set());
+  const [bindSearchByGroupId, setBindSearchByGroupId] = React.useState<Record<string, string>>({});
   const listenerConflictState = React.useMemo(
     () => ({ dnsYaml, mixedPort, listenerPorts, groupListeners }),
     [dnsYaml, mixedPort, listenerPorts, groupListeners]
@@ -119,6 +137,56 @@ export function DialerProxyGroupsSection({
     (module: (typeof PROXY_GROUP_MODULES)[number]) =>
       resolveProxyGroupModuleName(module, proxyGroupNameOverrides?.[module.id]),
     [proxyGroupNameOverrides]
+  );
+
+  const toggleBindPickerExpand = (groupId: string) => {
+    setExpandedBindPickers((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  };
+
+  const bindableProxyGroups = React.useMemo<BindableProxyGroupOption[]>(() => {
+    const enabledSet = new Set(enabledProxyGroups);
+    const hiddenSet = new Set(hiddenProxyGroups);
+    const builtinOptions: BindableProxyGroupOption[] = PROXY_GROUP_MODULES
+      .filter((module) => !EXCLUDED_BIND_MODULE_IDS.has(module.id))
+      .map((module) => ({
+        key: `module:${module.id}`,
+        name: resolveModuleFullName(module),
+        kind: "module" as const,
+        enabled: enabledSet.has(module.id) && !hiddenSet.has(module.id),
+      }))
+      .sort((a, b) => {
+        const aPriority = PRIORITY_BIND_MODULE_IDS.has(a.key.slice("module:".length)) ? 0 : 1;
+        const bPriority = PRIORITY_BIND_MODULE_IDS.has(b.key.slice("module:".length)) ? 0 : 1;
+        if (aPriority !== bPriority) return aPriority - bPriority;
+        if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+        return 0;
+      });
+    const customOptions: BindableProxyGroupOption[] = customProxyGroups
+      .filter(
+        (group) =>
+          group &&
+          typeof group.id === "string" &&
+          group.id.trim().length > 0 &&
+          typeof group.name === "string" &&
+          group.name.trim().length > 0
+      )
+      .map((group) => ({
+        key: `custom:${group.id}`,
+        name: group.name.trim(),
+        kind: "custom" as const,
+        enabled: group.enabled !== false,
+      }));
+    return [...builtinOptions, ...customOptions];
+  }, [customProxyGroups, enabledProxyGroups, hiddenProxyGroups, resolveModuleFullName]);
+
+  const bindableGroupByKey = React.useMemo(
+    () => new Map(bindableProxyGroups.map((item) => [item.key, item])),
+    [bindableProxyGroups]
   );
 
   const getAllGroupNamesForUniqCheck = React.useCallback(() => {
@@ -156,12 +224,16 @@ export function DialerProxyGroupsSection({
     }
   };
 
-  // 获取可用于中转的节点（未被用作目标节点）
+  // 获取可用于中转的节点（未被全局中转组或本组用作目标节点）
   const getAvailableRelayNodes = (excludeGroupId?: string) => {
     const usedTargets = new Set<string>();
     for (const group of dialerProxyGroups) {
+      const isSelf = group.id === excludeGroupId;
       const isEnabled = group.enabled !== false;
-      if (!isEnabled && group.id !== excludeGroupId) continue;
+      if (!isEnabled && !isSelf) continue;
+      // 绑定分流组的中转组使用克隆派生节点，不修改原节点，因此仅本组内部禁止自环；
+      // 全局模式中转组会直接改写原节点，其落地节点不能再被其他组当作中转入口。
+      if (!isSelf && isScopedDialerProxyGroup(group)) continue;
       for (const node of group.targetNodes) {
         usedTargets.add(node);
       }
@@ -221,6 +293,8 @@ export function DialerProxyGroupsSection({
           {/* 已有的中转组 */}
           {dialerProxyGroups.map((group) => {
             const isEnabled = group.enabled !== false;
+            const boundGroupKeys = normalizeDialerBindProxyGroups(group.bindProxyGroups);
+            const isScoped = boundGroupKeys.length > 0;
             const visibleRelayCount = group.relayNodes.filter(
               (name) => !rawNodeNameSet.has(name) || effectiveNodeNameSet.has(name),
             ).length;
@@ -236,6 +310,16 @@ export function DialerProxyGroupsSection({
                 : getProxyGroupTypeLabel(dialerGroupType);
             const relaySearchKeyword = (relaySearchByGroupId[group.id] ?? "").trim().toLowerCase();
             const targetSearchKeyword = (targetSearchByGroupId[group.id] ?? "").trim().toLowerCase();
+            const bindSearchKeyword = (bindSearchByGroupId[group.id] ?? "").trim().toLowerCase();
+            const isBindPickerExpanded = expandedBindPickers.has(group.id);
+            const visibleBindableGroups = bindSearchKeyword
+              ? bindableProxyGroups.filter((item) => item.name.toLowerCase().includes(bindSearchKeyword))
+              : bindableProxyGroups;
+            const scopeSummaryLabel = isScoped
+              ? boundGroupKeys.length === 1
+                ? `仅 ${bindableGroupByKey.get(boundGroupKeys[0])?.name ?? "1 个分流组"}`
+                : `仅 ${boundGroupKeys.length} 个分流组`
+              : "全局生效";
             const availableRelayNodes = getAvailableRelayNodes(group.id);
             const visibleRelayNodes = relaySearchKeyword
               ? availableRelayNodes.filter((node) => {
@@ -339,6 +423,7 @@ export function DialerProxyGroupsSection({
                       className="pointer-events-none relative z-10 ml-auto flex"
                       disabled={!isEnabled}
                       items={[
+                        { label: scopeSummaryLabel, tone: "muted" },
                         { label: `${visibleRelayCount} 中转`, tone: "accent" },
                         { label: `${visibleTargetCount} 落地`, tone: "success", separator: "arrow" },
                       ]}
@@ -357,27 +442,32 @@ export function DialerProxyGroupsSection({
                         const otherEnabledGroups = dialerProxyGroups.filter(
                           (g) => g.id !== group.id && g.enabled !== false
                         );
-                        const otherTargets = new Set<string>();
+                        const otherGlobalTargets = new Set<string>();
                         const otherRelayNodeNames = new Set<string>();
                         for (const g of otherEnabledGroups) {
-                          for (const t of g.targetNodes) {
-                            if (effectiveNodeNameSet.has(t)) otherTargets.add(t);
+                          if (!isScopedDialerProxyGroup(g)) {
+                            for (const t of g.targetNodes) {
+                              if (effectiveNodeNameSet.has(t)) otherGlobalTargets.add(t);
+                            }
                           }
                           for (const r of g.relayNodes) {
                             if (effectiveNodeNameSet.has(r)) otherRelayNodeNames.add(r);
                           }
                         }
 
-                        const nextTargetNodes = group.targetNodes.filter(
-                          (n) =>
-                            !effectiveNodeNameSet.has(n) ||
-                            (!otherTargets.has(n) && !otherRelayNodeNames.has(n))
-                        );
+                        // 按分流组生效模式采用克隆派生节点，落地节点不与其他组互斥
+                        const nextTargetNodes = isScoped
+                          ? group.targetNodes
+                          : group.targetNodes.filter(
+                              (n) =>
+                                !effectiveNodeNameSet.has(n) ||
+                                (!otherGlobalTargets.has(n) && !otherRelayNodeNames.has(n))
+                            );
                         const nextRelayNodes = group.relayNodes.filter((n) => {
                           if (n === "DIRECT") return true;
                           if (!rawNodeNameSet.has(n)) return true; // 代理组等
                           if (!effectiveNodeNameSet.has(n)) return true;
-                          return !otherTargets.has(n);
+                          return !otherGlobalTargets.has(n);
                         });
 
                         const removedTargets = group.targetNodes.length - nextTargetNodes.length;
@@ -460,8 +550,136 @@ export function DialerProxyGroupsSection({
               {/* 展开的组内容 */}
               {expandedDialerGroups.has(group.id) && (
                 <div className="px-3 pb-3 space-y-3 border-t border-ink/10">
+                  {/* 适用分流组（按规则生效） */}
+                  <div className="mt-3 rounded-md border border-ink/10 bg-ink/5 p-2.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-xs font-medium text-fg-70">适用分流组（按规则生效）</p>
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "text-[10px] px-1.5 py-0",
+                            isScoped
+                              ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                              : "border-ink/15 bg-ink/5 text-fg-50"
+                          )}
+                        >
+                          {isScoped ? `仅 ${boundGroupKeys.length} 个分流组` : "全局模式"}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {isScoped && (
+                          <button
+                            type="button"
+                            className="text-[11px] text-fg-45 hover:text-fg-75 transition-colors cursor-pointer"
+                            onClick={() => updateDialerProxyGroup(group.id, { bindProxyGroups: [] })}
+                          >
+                            恢复全局
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-expanded={isBindPickerExpanded}
+                          className="inline-flex items-center gap-1 rounded border border-ink/15 bg-ink/5 px-2 py-0.5 text-[11px] text-fg-70 hover:bg-ink/10 transition-colors cursor-pointer"
+                          onClick={() => toggleBindPickerExpand(group.id)}
+                        >
+                          {isBindPickerExpanded ? "收起分流组" : "选择适用分流组"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {isScoped ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {boundGroupKeys.map((key) => {
+                          const option = bindableGroupByKey.get(key);
+                          const label = option?.name ?? key;
+                          return (
+                            <button
+                              type="button"
+                              key={key}
+                              aria-label={`移除适用分流组 ${label}`}
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                              onClick={() => toggleDialerBindProxyGroup?.(group.id, key)}
+                            >
+                              <span>{label}</span>
+                              <X className="h-3 w-3" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-fg-45 leading-relaxed">
+                        留空时为全局模式（直接修改落地节点）。若只想让 Gemini / ChatGPT 等指定规则走链式代理，请点击右侧「选择适用分流组」，系统将自动克隆专属链式节点并置顶到所选分流组，不污染全局测速。
+                      </p>
+                    )}
+
+                    {isBindPickerExpanded && (
+                      <div className="space-y-2 pt-1 border-t border-ink/10">
+                        <div className="relative">
+                          <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-30" />
+                          <Input
+                            value={bindSearchByGroupId[group.id] ?? ""}
+                            onChange={(e) =>
+                              setBindSearchByGroupId((prev) => ({ ...prev, [group.id]: e.target.value }))
+                            }
+                            placeholder="搜索分流组（如 AI、Gemini、奈飞）..."
+                            className="h-7 bg-ink/5 pl-7 text-xs border-ink/10"
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        </div>
+                        <div className="max-h-44 overflow-y-auto custom-scrollbar grid grid-cols-1 sm:grid-cols-2 gap-1">
+                          {visibleBindableGroups.map((item) => {
+                            const isBound = boundGroupKeys.includes(item.key);
+                            return (
+                              <button
+                                type="button"
+                                key={item.key}
+                                aria-pressed={isBound}
+                                className={cn(
+                                  "flex items-center gap-2 px-2 py-1 rounded text-xs cursor-pointer transition-colors text-left",
+                                  isBound
+                                    ? "bg-amber-500/20 text-amber-200"
+                                    : "hover:bg-ink/5 text-fg-70"
+                                )}
+                                onClick={() => {
+                                  const willAutoEnable = !isBound && !item.enabled;
+                                  toggleDialerBindProxyGroup?.(group.id, item.key);
+                                  if (willAutoEnable) {
+                                    toast({
+                                      title: `已自动开启「${item.name}」并绑定链式代理`,
+                                      variant: "default",
+                                    });
+                                  }
+                                }}
+                              >
+                                <div
+                                  className={cn(
+                                    "h-3 w-3 shrink-0 rounded border flex items-center justify-center",
+                                    isBound ? "bg-amber-500 border-amber-500" : "border-ink/30"
+                                  )}
+                                >
+                                  {isBound && <Check className="h-2 w-2 text-white" />}
+                                </div>
+                                <span className="truncate flex-1">{item.name}</span>
+                                {!item.enabled && (
+                                  <span className="shrink-0 text-[10px] text-fg-40">自动开启</span>
+                                )}
+                                {item.kind === "custom" && item.enabled && (
+                                  <span className="shrink-0 text-[10px] text-fg-40">自定义</span>
+                                )}
+                              </button>
+                            );
+                          })}
+                          {visibleBindableGroups.length === 0 && (
+                            <p className="col-span-full text-xs text-fg-30 text-center py-2">未找到匹配分流组</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   {/* 中转节点选择 */}
-                  <div className="mt-3">
+                  <div>
                     <div className="mb-1 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <p className="text-xs text-fg-50">中转节点（流量入口）</p>
                       <div className="relative w-full sm:max-w-[220px]">
@@ -545,10 +763,16 @@ export function DialerProxyGroupsSection({
                     <div className={DIALER_NODE_LIST_HEIGHT_CLASS}>
                       {visibleTargetNodes.map((node) => {
                           const isSelected = group.targetNodes.includes(node.name);
-                          // 检查是否被其他组使用
-                          const usedByOther = dialerProxyGroups.some(
-                            (g) => g.id !== group.id && g.enabled !== false && g.targetNodes.includes(node.name)
-                          );
+                          // 仅全局模式中转组彼此互斥；按分流组生效模式采用派生克隆节点，可复用同一落地节点
+                          const usedByOther =
+                            !isScoped &&
+                            dialerProxyGroups.some(
+                              (g) =>
+                                g.id !== group.id &&
+                                g.enabled !== false &&
+                                !isScopedDialerProxyGroup(g) &&
+                                g.targetNodes.includes(node.name)
+                            );
                           return (
                             <button
                               type="button"

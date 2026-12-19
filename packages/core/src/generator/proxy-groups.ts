@@ -52,6 +52,7 @@ export const CATEGORY_INFO: Record<string, { name: string; order: number }> = {
 
 export interface ProxyGroupGenerateOptions {
   nodes: ParsedNode[];
+  scopedDialerProxyNamesByGroupKey?: Record<string, string[]>;
   proxyProviderNames?: string[];
   enabledModules: string[];
   ruleProviderBaseUrl: string;
@@ -122,6 +123,7 @@ const PROXY_GROUP_ORDER: string[] = [
 export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGroup[] {
   const {
     nodes,
+    scopedDialerProxyNamesByGroupKey,
     proxyProviderNames = [],
     enabledModules,
     testUrl,
@@ -230,9 +232,28 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
       urlTestLazy: false,
     });
 
+  const getScopedDialerProxies = (groupKey: string): string[] => {
+    const raw = scopedDialerProxyNamesByGroupKey?.[groupKey];
+    if (!Array.isArray(raw) || raw.length === 0) return [];
+    return policyTargets(...raw);
+  };
+  const applyScopedDialerProxies = (
+    groupKey: string,
+    groupType: ProxyGroupGroupType,
+    proxies: string[]
+  ): { proxies: string[]; omitProviderUse: boolean } => {
+    const scoped = getScopedDialerProxies(groupKey);
+    if (scoped.length === 0) return { proxies, omitProviderUse: false };
+    if (groupType === "url-test" || groupType === "load-balance") {
+      return { proxies: scoped, omitProviderUse: true };
+    }
+    return { proxies: policyTargets(...scoped, ...proxies), omitProviderUse: false };
+  };
+
   // 辅助函数：生成单个代理组
   const generateGroup = (module: ProxyGroupModule) => {
     const moduleName = resolveModuleNameFromModule(module, proxyGroupNameOverrides);
+    const moduleGroupKey = `module:${module.id}`;
     const advanced = proxyGroupAdvanced[module.id];
     const groupType: ProxyGroupGroupType = advanced?.groupType ?? module.groupType;
     switch (groupType) {
@@ -244,81 +265,115 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
             "REJECT",
             ...nodeNames
           );
+          const { proxies: finalProxies } = applyScopedDialerProxies(
+            moduleGroupKey,
+            groupType,
+            resolveGroupProxyNames(defaultProxies, advanced, {
+              kind: "module",
+              id: module.id,
+              name: moduleName,
+            }),
+          );
           groups.push({
             name: moduleName,
             type: "select",
             // “节点选择”组本身不应包含自己；默认先走“⚡ 自动选择”更符合开箱即用
-            proxies: resolveGroupProxyNames(defaultProxies, advanced, {
-              kind: "module",
-              id: module.id,
-              name: moduleName,
-            }),
+            proxies: finalProxies,
             ...providerUse,
           });
         } else {
           const defaultProxies = moduleBaseProxies.filter((target) => target !== moduleName);
-          groups.push({
-            name: moduleName,
-            type: "select",
-            proxies: resolveGroupProxyNames(defaultProxies, advanced, {
+          const { proxies: finalProxies } = applyScopedDialerProxies(
+            moduleGroupKey,
+            groupType,
+            resolveGroupProxyNames(defaultProxies, advanced, {
               kind: "module",
               id: module.id,
               name: moduleName,
             }),
+          );
+          groups.push({
+            name: moduleName,
+            type: "select",
+            proxies: finalProxies,
             ...providerUse,
           });
         }
         break;
 
-      case "url-test":
-          groups.push(createGeneratedProxyGroup(
-            moduleName,
-            groupType,
-            resolveGroupProxyNames(filteredNodeNames, advanced, {
-              kind: "module",
-              id: module.id,
-              name: moduleName,
-            }),
-            undefined, providerUse, advanced?.testUrl,
-          ));
-        break;
-
-      case "fallback":
-        groups.push(createGeneratedProxyGroup(
-          moduleName,
+      case "url-test": {
+        const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
+          moduleGroupKey,
           groupType,
           resolveGroupProxyNames(filteredNodeNames, advanced, {
             kind: "module",
             id: module.id,
             name: moduleName,
           }),
+        );
+        groups.push(createGeneratedProxyGroup(
+          moduleName,
+          groupType,
+          finalProxies,
+          undefined, omitProviderUse ? {} : providerUse, advanced?.testUrl,
         ));
         break;
+      }
 
-      case "load-balance":
-        groups.push(createGeneratedProxyGroup(
-          moduleName,
+      case "fallback": {
+        const { proxies: finalProxies } = applyScopedDialerProxies(
+          moduleGroupKey,
           groupType,
           resolveGroupProxyNames(filteredNodeNames, advanced, {
             kind: "module",
             id: module.id,
             name: moduleName,
           }),
+        );
+        groups.push(createGeneratedProxyGroup(
+          moduleName,
+          groupType,
+          finalProxies,
+        ));
+        break;
+      }
+
+      case "load-balance": {
+        const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
+          moduleGroupKey,
+          groupType,
+          resolveGroupProxyNames(filteredNodeNames, advanced, {
+            kind: "module",
+            id: module.id,
+            name: moduleName,
+          }),
+        );
+        groups.push(createGeneratedProxyGroup(
+          moduleName,
+          groupType,
+          finalProxies,
           advanced?.strategy ?? DEFAULT_LOAD_BALANCE_STRATEGY,
+          omitProviderUse ? {} : providerUse,
         ));
         break;
+      }
 
       case "reject-first":
         {
           const defaultProxies = fallbackTargets("REJECT", "DIRECT", selectTarget).filter((target) => target !== moduleName);
-          groups.push({
-            name: moduleName,
-            type: "select",
-            proxies: resolveGroupProxyNames(defaultProxies, advanced, {
+          const { proxies: finalProxies } = applyScopedDialerProxies(
+            moduleGroupKey,
+            groupType,
+            resolveGroupProxyNames(defaultProxies, advanced, {
               kind: "module",
               id: module.id,
               name: moduleName,
             }),
+          );
+          groups.push({
+            name: moduleName,
+            type: "select",
+            proxies: finalProxies,
             ...providerUse,
           });
         }
@@ -334,15 +389,20 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
             autoTarget,
             ...filteredNodeNames
           ).filter((target) => target !== moduleName);
-          groups.push({
-            name: moduleName,
-            type: "select",
-            // 私有网络/国内服务：默认 DIRECT，但也提供自动选择
-            proxies: resolveGroupProxyNames(defaultProxies, advanced, {
+          const { proxies: finalProxies } = applyScopedDialerProxies(
+            moduleGroupKey,
+            groupType,
+            resolveGroupProxyNames(defaultProxies, advanced, {
               kind: "module",
               id: module.id,
               name: moduleName,
             }),
+          );
+          groups.push({
+            name: moduleName,
+            type: "select",
+            // 私有网络/国内服务：默认 DIRECT，但也提供自动选择
+            proxies: finalProxies,
             ...providerUse,
           });
         }
@@ -351,6 +411,7 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
   };
 
   const createCustomProxyGroup = (customGroup: CustomProxyGroup): ProxyGroup => {
+    const customGroupKey = `custom:${customGroup.id}`;
     const resolveCustom = (defaultProxyNames: string[]) =>
       resolveGroupProxyNames(defaultProxyNames, customGroup.advanced, {
         kind: "custom",
@@ -360,67 +421,113 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
 
     if (usesFilteredNodeMembers(customGroup)) {
       if (customGroup.groupType === "url-test" || customGroup.groupType === "fallback") {
-        return createGeneratedProxyGroup(customGroup.name, customGroup.groupType, resolveCustom(filteredNodeNames), undefined, {}, customGroup.advanced?.testUrl);
+        const { proxies: finalProxies } = applyScopedDialerProxies(
+          customGroupKey,
+          customGroup.groupType,
+          resolveCustom(filteredNodeNames),
+        );
+        return createGeneratedProxyGroup(customGroup.name, customGroup.groupType, finalProxies, undefined, {}, customGroup.advanced?.testUrl);
       }
       if (customGroup.groupType === "load-balance") {
+        const { proxies: finalProxies } = applyScopedDialerProxies(
+          customGroupKey,
+          customGroup.groupType,
+          resolveCustom(filteredNodeNames),
+        );
         return createGeneratedProxyGroup(
           customGroup.name,
           customGroup.groupType,
-          resolveCustom(filteredNodeNames),
+          finalProxies,
           customGroup.strategy ?? DEFAULT_LOAD_BALANCE_STRATEGY,
           {}
         );
       }
+      const { proxies: finalProxies } = applyScopedDialerProxies(
+        customGroupKey,
+        customGroup.groupType,
+        customGroup.groupType === "reject-first"
+          ? resolveCustom(["REJECT", "DIRECT", ...filteredNodeNames])
+          : resolveCustom(["DIRECT", "REJECT", ...filteredNodeNames]),
+      );
       return {
         name: customGroup.name,
         type: "select",
-        proxies: customGroup.groupType === "reject-first"
-          ? resolveCustom(["REJECT", "DIRECT", ...filteredNodeNames])
-          : resolveCustom(["DIRECT", "REJECT", ...filteredNodeNames]),
+        proxies: finalProxies,
       };
     }
     if (customGroup.groupType === "url-test") {
-      return createGeneratedProxyGroup(customGroup.name, customGroup.groupType, resolveCustom(filteredNodeNames), undefined, providerUse, customGroup.advanced?.testUrl);
+      const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
+        customGroupKey,
+        customGroup.groupType,
+        resolveCustom(filteredNodeNames),
+      );
+      return createGeneratedProxyGroup(customGroup.name, customGroup.groupType, finalProxies, undefined, omitProviderUse ? {} : providerUse, customGroup.advanced?.testUrl);
     }
     if (customGroup.groupType === "fallback") {
-      return createGeneratedProxyGroup(customGroup.name, customGroup.groupType, resolveCustom(filteredNodeNames));
+      const { proxies: finalProxies } = applyScopedDialerProxies(
+        customGroupKey,
+        customGroup.groupType,
+        resolveCustom(filteredNodeNames),
+      );
+      return createGeneratedProxyGroup(customGroup.name, customGroup.groupType, finalProxies);
     }
     if (customGroup.groupType === "load-balance") {
+      const { proxies: finalProxies, omitProviderUse } = applyScopedDialerProxies(
+        customGroupKey,
+        customGroup.groupType,
+        resolveCustom(filteredNodeNames),
+      );
       return createGeneratedProxyGroup(
         customGroup.name,
         customGroup.groupType,
-        resolveCustom(filteredNodeNames),
-        customGroup.strategy ?? DEFAULT_LOAD_BALANCE_STRATEGY
+        finalProxies,
+        customGroup.strategy ?? DEFAULT_LOAD_BALANCE_STRATEGY,
+        omitProviderUse ? {} : providerUse,
       );
     }
     if (customGroup.groupType === "direct-first") {
-      return {
-        name: customGroup.name,
-        type: "select",
-        proxies: resolveCustom(
+      const { proxies: finalProxies } = applyScopedDialerProxies(
+        customGroupKey,
+        customGroup.groupType,
+        resolveCustom(
           fallbackTargets("DIRECT", "REJECT", ...filteredNodeNames).filter(
             (target) => target !== customGroup.name
           )
         ),
+      );
+      return {
+        name: customGroup.name,
+        type: "select",
+        proxies: finalProxies,
         ...providerUse,
       };
     }
     if (customGroup.groupType === "reject-first") {
-      return {
-        name: customGroup.name,
-        type: "select",
-        proxies: resolveCustom(
+      const { proxies: finalProxies } = applyScopedDialerProxies(
+        customGroupKey,
+        customGroup.groupType,
+        resolveCustom(
           fallbackTargets("REJECT", "DIRECT", ...filteredNodeNames).filter(
             (target) => target !== customGroup.name
           )
         ),
+      );
+      return {
+        name: customGroup.name,
+        type: "select",
+        proxies: finalProxies,
         ...providerUse,
       };
     }
+    const { proxies: finalProxies } = applyScopedDialerProxies(
+      customGroupKey,
+      customGroup.groupType,
+      resolveCustom(customBaseProxies.filter((target) => target !== customGroup.name)),
+    );
     return {
       name: customGroup.name,
       type: "select",
-      proxies: resolveCustom(customBaseProxies.filter((target) => target !== customGroup.name)),
+      proxies: finalProxies,
       ...providerUse,
     };
   };

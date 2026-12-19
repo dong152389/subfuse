@@ -3,14 +3,29 @@
  * 
  * 实现原理：
  * 1. 创建中转代理组（proxy-group），包含用于中转的节点
- * 2. 给目标节点添加 dialer-proxy 属性，指向中转代理组
+ * 2. 全局模式（未绑定分流组）：给目标节点直接添加 dialer-proxy 属性，指向中转代理组
+ * 3. 按分流组生效模式（bindProxyGroups 非空）：从原始节点克隆派生专属链式节点
+ *    （如 "落地节点 [中转组]"），仅置顶注入到绑定的分流组，不污染全局/自动测速组
  */
 
 import type { ParsedNode } from "@subfuse/core/types/node";
 import type { DialerProxyGroup } from "@subfuse/core/types/template-config";
-import { DEFAULT_LOAD_BALANCE_STRATEGY, type ProxyGroupGroupType } from "@subfuse/core/types/config";
+import {
+  DEFAULT_LOAD_BALANCE_STRATEGY,
+  type ProxyGroupGroupType,
+} from "@subfuse/core/types/config";
 import { DEFAULT_SUBFUSE_CONFIG } from "@subfuse/core/config/defaults";
 import { buildTypedProxyGroup, uniqueProxyNames } from "./proxy-group-type";
+export {
+  applyDialerProxy,
+  collectActiveProxyGroupKeys,
+  isScopedDialerProxyGroup,
+  isValidDialerBindProxyGroupKey,
+  normalizeDialerBindProxyGroups,
+  resolveDialerProxyNodes,
+  sanitizeDialerProxyGroups,
+  type ResolvedDialerProxyNodes,
+} from "./dialer-bindings";
 
 export interface DialerProxyGroupConfig {
   id: string;
@@ -18,6 +33,7 @@ export interface DialerProxyGroupConfig {
   relayNodes: string[];      // 中转节点
   targetNodes: string[];     // 使用此中转的目标节点
   type: ProxyGroupGroupType;
+  bindProxyGroups?: string[];
 }
 
 function resolveDialerGroupProxies(group: DialerProxyGroup): string[] {
@@ -51,39 +67,6 @@ export function generateDialerProxyGroups(
         urlTestLazy: true,
       });
     });
-}
-
-/**
- * 给目标节点添加 dialer-proxy 属性
- * 返回修改后的节点列表
- */
-export function applyDialerProxy(
-  nodes: ParsedNode[],
-  groups: DialerProxyGroup[]
-): ParsedNode[] {
-  // 构建节点名 -> 中转组名的映射
-  const nodeToDialer = new Map<string, string>();
-
-  for (const group of groups) {
-    for (const targetNode of group.targetNodes) {
-      // 一个节点只能使用一个中转组
-      if (!nodeToDialer.has(targetNode)) {
-        nodeToDialer.set(targetNode, group.name);
-      }
-    }
-  }
-
-  // 修改节点，添加 dialer-proxy
-  return nodes.map((node) => {
-    const dialerName = nodeToDialer.get(node.name);
-    if (dialerName) {
-      return {
-        ...node,
-        "dialer-proxy": dialerName,
-      } as ParsedNode & { "dialer-proxy": string };
-    }
-    return node;
-  });
 }
 
 /**

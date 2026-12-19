@@ -6,6 +6,7 @@ import {
   generateDialerProxyGroups,
   getDialerRelayNodes,
   getDialerTargetNodes,
+  resolveDialerProxyNodes,
   validateDialerConfig,
 } from "./chain";
 
@@ -180,6 +181,43 @@ describe("dialer proxy chain helpers", () => {
         '目标节点 "Missing Target" 不存在',
         '节点 "Target A" 不能同时作为中转节点和目标节点',
       ],
+    });
+  });
+
+  it("clones derived nodes for rule-scoped dialer groups without mutating base nodes", () => {
+    const nodes = [node("HK Relay"), node("SG Relay"), node("US Landing")];
+    const resolved = resolveDialerProxyNodes({
+      nodes,
+      groups: [
+        dialerGroup({
+          id: "ai-relay",
+          name: "🤖 AI 中转",
+          relayNodes: ["HK Relay"],
+          targetNodes: ["US Landing"],
+          bindProxyGroups: ["module:ai", "module:gemini", "module:inactive"],
+        }),
+        dialerGroup({
+          id: "media-relay",
+          name: "🎬 流媒体中转",
+          relayNodes: ["SG Relay"],
+          targetNodes: ["US Landing"],
+          bindProxyGroups: ["module:netflix"],
+        }),
+      ],
+      activeGroupKeys: new Set(["module:ai", "module:gemini", "module:netflix"]),
+    });
+
+    // 原落地节点保持干净，不写入 dialer-proxy
+    expect(resolved.baseNodes.find((n) => n.name === "US Landing")).toEqual(nodes[2]);
+    // 同一落地节点可被多个不同规则的中转组各自派生复用
+    expect(resolved.derivedNodes).toEqual([
+      { ...nodes[2], name: "US Landing [🤖 AI 中转]", "dialer-proxy": "🤖 AI 中转" },
+      { ...nodes[2], name: "US Landing [🎬 流媒体中转]", "dialer-proxy": "🎬 流媒体中转" },
+    ]);
+    expect(resolved.scopedProxyNamesByGroupKey).toEqual({
+      "module:ai": ["US Landing [🤖 AI 中转]"],
+      "module:gemini": ["US Landing [🤖 AI 中转]"],
+      "module:netflix": ["US Landing [🎬 流媒体中转]"],
     });
   });
 

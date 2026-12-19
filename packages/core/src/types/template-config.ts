@@ -19,6 +19,11 @@ export interface DialerProxyGroup {
   strategy?: LoadBalanceStrategy; // 负载均衡策略，仅 type=load-balance 时生效
   testUrl?: string;
   targetNodes: string[]; // 使用此中转的落地节点名称列表
+  /**
+   * 适用的分流代理组 Key 列表（"module:<id>" 或 "custom:<id>"）。
+   * 留空则兼容原有全局模式；非空时按分流组派生专属链式落地节点并置顶注入。
+   */
+  bindProxyGroups?: string[];
 }
 
 export type SubFuseTemplateConfig = {

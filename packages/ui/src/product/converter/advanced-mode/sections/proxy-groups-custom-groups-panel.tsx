@@ -7,6 +7,7 @@ import { confirmDialog } from "@subfuse/ui/components/ui/confirm-dialog";
 import { Input } from "@subfuse/ui/components/ui/input";
 import { toast } from "@subfuse/ui/components/ui/toaster";
 import { PROXY_GROUP_MODULES, type ProxyGroupModule } from "@subfuse/core/generator/proxy-groups";
+import { normalizeDialerBindProxyGroups } from "@subfuse/core/generator/dialer-bindings";
 import { resolveProxyGroupModuleName } from "@subfuse/core/proxy-group-name";
 import { resolveProxyGroupTargetName } from "@subfuse/core/proxy-group-targets";
 import { DEFAULT_LOAD_BALANCE_STRATEGY, type LoadBalanceStrategy, type ProxyGroupGroupType } from "@subfuse/core/types/config";
@@ -100,6 +101,25 @@ export function ProxyGroupsCustomGroupsPanel({
     }
     return names;
   }, [customProxyGroups, dialerProxyGroups, proxyGroupNameOverrides]);
+
+  const boundDialerNamesByCustomId = React.useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const dialerGroup of dialerProxyGroups) {
+      if (!dialerGroup || dialerGroup.enabled === false) continue;
+      const name = typeof dialerGroup.name === "string" ? dialerGroup.name.trim() : "";
+      if (!name) continue;
+      for (const key of normalizeDialerBindProxyGroups(dialerGroup.bindProxyGroups)) {
+        if (!key.startsWith("custom:")) continue;
+        const customId = key.slice("custom:".length);
+        const list = map.get(customId) ?? [];
+        if (!list.includes(name)) {
+          list.push(name);
+          map.set(customId, list);
+        }
+      }
+    }
+    return map;
+  }, [dialerProxyGroups]);
 
   const moduleNames = React.useMemo(
     () =>
@@ -507,6 +527,7 @@ export function ProxyGroupsCustomGroupsPanel({
                 rulesCountOverride={totalRules}
                 advancedMode={advancedMode}
                 nodeCount={nodeCount}
+                boundDialerNames={boundDialerNamesByCustomId.get(group.id)}
                 renderAdvancedContent={(content, count) => (
                   <ProxyGroupAdvancedPanel
                     target={{ kind: "custom", id: group.id, name: group.name }}

@@ -695,4 +695,56 @@ describe("generateClashConfig", () => {
       geosite: "https://custom.example.com/geosite.dat",
     });
   });
+
+  it("clones rule-scoped dialer landing nodes only into bound proxy groups without polluting global groups", () => {
+    const config = generateClashConfig({
+      nodes: [
+        ssNode({ name: "HK Relay", server: "hk.example.com" }),
+        ssNode({ name: "US Landing", server: "us.example.com" }),
+      ],
+      template: "standard",
+      userConfig: {
+        dnsYaml: "",
+        enabledGroups: ["select", "auto", "ai", "gemini", "youtube", "final"],
+      },
+      dialerProxyGroups: [
+        {
+          id: "dialer-ai",
+          name: "🤖 AI 中转",
+          enabled: true,
+          type: "select",
+          relayNodes: ["HK Relay"],
+          targetNodes: ["US Landing"],
+          bindProxyGroups: ["module:ai", "module:gemini"],
+        },
+      ],
+      proxyGroupAdvanced: {
+        gemini: { groupType: "url-test" },
+      },
+    });
+
+    const proxies = config.proxies ?? [];
+    const baseLanding = proxies.find((p) => p.name === "US Landing") as Record<string, unknown> | undefined;
+    const derivedLanding = proxies.find((p) => p.name === "US Landing [🤖 AI 中转]") as Record<string, unknown> | undefined;
+
+    expect(baseLanding).toBeTruthy();
+    expect(baseLanding?.["dialer-proxy"]).toBeUndefined();
+    expect(derivedLanding).toMatchObject({
+      name: "US Landing [🤖 AI 中转]",
+      server: "us.example.com",
+      "dialer-proxy": "🤖 AI 中转",
+    });
+
+    const groups = config["proxy-groups"] ?? [];
+    const byName = new Map(groups.map((g) => [g.name, g]));
+
+    // 绑定的 select 分流组默认置顶派生链式落地节点
+    expect(byName.get("🤖 AI 服务")?.proxies?.[0]).toBe("US Landing [🤖 AI 中转]");
+    // 绑定的 url-test 分流组只测速派生链式落地节点，不混入未中转节点
+    expect(byName.get("✨ Gemini")?.proxies).toEqual(["US Landing [🤖 AI 中转]"]);
+    // 全局/自动测速/其他未绑定分流组绝不包含派生链式落地节点
+    expect(byName.get("🚀 节点选择")?.proxies).not.toContain("US Landing [🤖 AI 中转]");
+    expect(byName.get("⚡ 自动选择")?.proxies).not.toContain("US Landing [🤖 AI 中转]");
+    expect(byName.get("📹 油管视频")?.proxies).not.toContain("US Landing [🤖 AI 中转]");
+  });
 });

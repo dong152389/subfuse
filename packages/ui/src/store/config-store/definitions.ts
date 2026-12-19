@@ -49,6 +49,7 @@ export type ConfigHistoryEntry =
 
 // 预设的中转组名称
 export const PRESET_RELAY_NAMES = [
+  "🤖 AI 中转",
   "🇺🇸 美国中转",
   "🇭🇰 香港中转",
   "🇯🇵 日本中转",
@@ -308,6 +309,7 @@ export interface ConfigActions {
   updateDialerProxyGroup: (id: string, group: Partial<DialerProxyGroup>) => void;
   addNodeToDialerGroup: (groupId: string, nodeName: string, isRelay: boolean) => void;
   removeNodeFromDialerGroup: (groupId: string, nodeName: string, isRelay: boolean) => void;
+  toggleDialerBindProxyGroup: (groupId: string, groupKey: string) => void;
 
   // DNS
   setDnsYaml: (yaml: string) => void;

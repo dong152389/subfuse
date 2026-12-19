@@ -1,4 +1,5 @@
 import { PROXY_GROUP_MODULES } from "@subfuse/core/generator/proxy-groups";
+import { isValidDialerBindProxyGroupKey } from "@subfuse/core/generator/dialer-bindings";
 import { resolveCanonicalBuiltinRuleKey } from "@subfuse/core/generator/module-rules";
 import { normalizePersistedRuleOrder } from "@subfuse/core/generator/rules";
 import { ensureCustomRuleId, isCustomRuleType } from "@subfuse/core/rules/custom-rule-utils";
@@ -446,6 +447,11 @@ function parseDialerProxyGroups(value: unknown): { ok: true; value: DialerProxyG
     if (!relayNodes.ok) return relayNodes;
     const targetNodes = parseStringArray(item.targetNodes, "dialerProxyGroups.targetNodes");
     if (!targetNodes.ok) return targetNodes;
+    const bindProxyGroups = parseOptionalStringArray(item.bindProxyGroups, "dialerProxyGroups.bindProxyGroups");
+    if (!bindProxyGroups.ok) return bindProxyGroups;
+    if (bindProxyGroups.value && bindProxyGroups.value.some((key) => !isValidDialerBindProxyGroupKey(key))) {
+      return invalid("dialerProxyGroups.bindProxyGroups 包含无效的分流组标识");
+    }
     const groupTestUrl = item.testUrl === undefined ? undefined : parseHttpUrlString(item.testUrl, "dialerProxyGroups.testUrl");
     if (groupTestUrl && !groupTestUrl.ok) return groupTestUrl;
     const enabled = parseOptionalBoolean(item.enabled, "dialerProxyGroups.enabled");
@@ -459,6 +465,9 @@ function parseDialerProxyGroups(value: unknown): { ok: true; value: DialerProxyG
         : {}),
       relayNodes: relayNodes.value,
       targetNodes: targetNodes.value,
+      ...(bindProxyGroups.value && bindProxyGroups.value.length > 0
+        ? { bindProxyGroups: bindProxyGroups.value }
+        : {}),
       ...(groupTestUrl?.ok ? { testUrl: groupTestUrl.value } : {}),
       ...(enabled.value !== undefined ? { enabled: enabled.value } : {}),
     });

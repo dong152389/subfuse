@@ -1,5 +1,11 @@
+import {
+  isValidDialerBindProxyGroupKey,
+  normalizeDialerBindProxyGroups,
+} from "@subfuse/core/generator/dialer-bindings";
+import { PROXY_GROUP_MODULES } from "@subfuse/core/generator/proxy-groups";
 import type { ConfigActions, DialerProxyGroup } from "../definitions";
 import type { GetState, SetAndGenerateConfig, SetState } from "../store-types";
+import { normalizeRuleOrderForState } from "./proxy-group-rule-set-helpers";
 
 type DialerActions = Pick<
   ConfigActions,
@@ -8,7 +14,10 @@ type DialerActions = Pick<
   | "updateDialerProxyGroup"
   | "addNodeToDialerGroup"
   | "removeNodeFromDialerGroup"
+  | "toggleDialerBindProxyGroup"
 >;
+
+const BUILTIN_MODULE_ID_SET = new Set(PROXY_GROUP_MODULES.map((m) => m.id));
 
 export function createDialerActions(
   _set: SetState,
@@ -47,9 +56,19 @@ export function createDialerActions(
 
     updateDialerProxyGroup: (id: string, group: Partial<DialerProxyGroup>) => {
       setAndGenerateConfig((state) => ({
-        dialerProxyGroups: state.dialerProxyGroups.map((g) =>
-          g.id === id ? { ...g, ...group } : g
-        ),
+        dialerProxyGroups: state.dialerProxyGroups.map((g) => {
+          if (g.id !== id) return g;
+          const next = { ...g, ...group };
+          if (Object.prototype.hasOwnProperty.call(group, "bindProxyGroups")) {
+            const normalized = normalizeDialerBindProxyGroups(group.bindProxyGroups);
+            if (normalized.length > 0) {
+              next.bindProxyGroups = normalized;
+            } else {
+              delete next.bindProxyGroups;
+            }
+          }
+          return next;
+        }),
       }));
     },
 
@@ -81,6 +100,77 @@ export function createDialerActions(
           }
         }),
       }));
+    },
+
+    toggleDialerBindProxyGroup: (groupId: string, rawGroupKey: string) => {
+      const groupKey = typeof rawGroupKey === "string" ? rawGroupKey.trim() : "";
+      if (!groupKey || !isValidDialerBindProxyGroupKey(groupKey)) return;
+
+      setAndGenerateConfig((state) => {
+        const targetGroup = state.dialerProxyGroups.find((g) => g.id === groupId);
+        if (!targetGroup) return state;
+
+        const currentKeys = normalizeDialerBindProxyGroups(targetGroup.bindProxyGroups);
+        const isRemoving = currentKeys.includes(groupKey);
+        const nextKeys = isRemoving
+          ? currentKeys.filter((k) => k !== groupKey)
+          : [...currentKeys, groupKey];
+
+        const nextDialerProxyGroups = state.dialerProxyGroups.map((g) => {
+          if (g.id !== groupId) return g;
+          const next = { ...g };
+          if (nextKeys.length > 0) {
+            next.bindProxyGroups = nextKeys;
+          } else {
+            delete next.bindProxyGroups;
+          }
+          return next;
+        });
+
+        // 勾选内置分流组时，若该分流组尚未启用或被隐藏，则自动启用并取消隐藏
+        if (!isRemoving && groupKey.startsWith("module:")) {
+          const moduleId = groupKey.slice("module:".length);
+          if (BUILTIN_MODULE_ID_SET.has(moduleId)) {
+            const nextEnabledProxyGroups = state.enabledProxyGroups.includes(moduleId)
+              ? state.enabledProxyGroups
+              : [...state.enabledProxyGroups, moduleId];
+            const nextHiddenProxyGroups = state.hiddenProxyGroups.includes(moduleId)
+              ? state.hiddenProxyGroups.filter((id) => id !== moduleId)
+              : state.hiddenProxyGroups;
+
+            if (
+              nextEnabledProxyGroups !== state.enabledProxyGroups ||
+              nextHiddenProxyGroups !== state.hiddenProxyGroups
+            ) {
+              return {
+                dialerProxyGroups: nextDialerProxyGroups,
+                enabledProxyGroups: nextEnabledProxyGroups,
+                hiddenProxyGroups: nextHiddenProxyGroups,
+                ruleOrder: normalizeRuleOrderForState({
+                  ...state,
+                  enabledProxyGroups: nextEnabledProxyGroups,
+                }),
+              };
+            }
+          }
+        }
+
+        // 勾选自定义分流组时，若处于停用状态则自动启用
+        if (!isRemoving && groupKey.startsWith("custom:")) {
+          const customId = groupKey.slice("custom:".length);
+          const customGroup = state.customProxyGroups.find((g) => g.id === customId);
+          if (customGroup && customGroup.enabled === false) {
+            return {
+              dialerProxyGroups: nextDialerProxyGroups,
+              customProxyGroups: state.customProxyGroups.map((g) =>
+                g.id === customId ? { ...g, enabled: true } : g
+              ),
+            };
+          }
+        }
+
+        return { dialerProxyGroups: nextDialerProxyGroups };
+      });
     },
   };
 }

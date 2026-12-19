@@ -189,6 +189,23 @@ export function createCustomActions(
         const nextGroupListeners = state.groupListeners.filter(
           (binding) => !(binding && binding.target && binding.target.kind === "custom" && binding.target.id === id),
         );
+        // 清理中转代理组中对该自定义分组的绑定引用
+        const removedBindKey = `custom:${id}`;
+        let dialerBindChanged = false;
+        const nextDialerProxyGroups = state.dialerProxyGroups.map((dialerGroup) => {
+          if (!Array.isArray(dialerGroup.bindProxyGroups) || !dialerGroup.bindProxyGroups.includes(removedBindKey)) {
+            return dialerGroup;
+          }
+          dialerBindChanged = true;
+          const remaining = dialerGroup.bindProxyGroups.filter((k) => k !== removedBindKey);
+          const next = { ...dialerGroup };
+          if (remaining.length > 0) {
+            next.bindProxyGroups = remaining;
+          } else {
+            delete next.bindProxyGroups;
+          }
+          return next;
+        });
         return {
           customProxyGroups: nextCustomProxyGroups,
           customRules: nextCustomRules,
@@ -197,6 +214,7 @@ export function createCustomActions(
           ...(nextGroupListeners.length !== state.groupListeners.length
             ? { groupListeners: nextGroupListeners }
             : {}),
+          ...(dialerBindChanged ? { dialerProxyGroups: nextDialerProxyGroups } : {}),
           ruleOrder: normalizeRuleOrderForState({
             ...state,
             customProxyGroups: nextCustomProxyGroups,

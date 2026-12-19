@@ -239,6 +239,7 @@ describe("DialerProxyGroupsSection", () => {
       updateDialerProxyGroup: vi.fn(),
       addNodeToDialerGroup: vi.fn(),
       removeNodeFromDialerGroup: vi.fn(),
+      toggleDialerBindProxyGroup: vi.fn(),
       groupListeners: [],
       setGroupListener: vi.fn(),
       dnsYaml: "",
@@ -568,5 +569,31 @@ describe("DialerProxyGroupsSection", () => {
     expect(blockedGammaTargetRow).toBeTruthy();
     blockedGammaTargetRow!.onClick();
     expect(mocks.store.addNodeToDialerGroup).not.toHaveBeenCalledWith("g-a", "Gamma", false);
+  });
+
+  it("binds rule groups from the scope picker, auto-enables disabled groups, and allows target reuse in scoped mode", () => {
+    mocks.store.dialerProxyGroups = [
+      { ...groupA, bindProxyGroups: ["module:adult"] },
+      { ...groupB, enabled: true, targetNodes: ["Beta"], bindProxyGroups: ["module:adult"] },
+    ];
+    // 展开 groupA 及适用分流组选择器（index 8 = expandedBindPickers）
+    const { html } = renderSection({ 0: new Set(["g-a"]), 8: new Set(["g-a"]) });
+    expect(html).toContain("仅 1 个分流组");
+    expect(html).toContain("Disabled Adult Override".replace("Disabled Adult Override", "🔞 成人内容"));
+
+    // 点击已绑定的标签可取消绑定
+    findIntrinsic("button", (props) => props["aria-label"] === "移除适用分流组 🔞 成人内容").onClick();
+    expect(mocks.store.toggleDialerBindProxyGroup).toHaveBeenCalledWith("g-a", "module:adult");
+
+    // 点击“恢复全局”清空 bindProxyGroups
+    findIntrinsic("button", (props) => textOf(props.children) === "恢复全局").onClick();
+    expect(mocks.store.updateDialerProxyGroup).toHaveBeenCalledWith("g-a", { bindProxyGroups: [] });
+
+    // 两个按分流组生效的中转组可以复用同一落地节点 Beta（不被禁用）
+    const betaTargetRow = findIntrinsics(
+      "button",
+      (props) => textOf(props.children).includes("Beta") && props["aria-pressed"] === true
+    ).at(-1);
+    expect(betaTargetRow?.disabled).toBe(false);
   });
 });
